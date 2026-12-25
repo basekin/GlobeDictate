@@ -1,0 +1,116 @@
+<div align="center">
+
+<img src="assets/logo.png" width="128" alt="Globe Dictate logo">
+
+# Globe Dictate
+
+**Hold a key, speak, and your words are typed at the cursor.**<br>
+Private, on-device dictation for the Mac, with a globe that moves with your voice.
+
+[**Download for Mac**](https://github.com/omerfarukbasekin/GlobeDictate/releases/latest) · [Release notes](CHANGELOG.md) · [Report a bug](https://github.com/omerfarukbasekin/GlobeDictate/issues/new/choose)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/listening-dark.gif">
+  <img src="assets/listening-light.gif" width="300" alt="The dotted globe forms and swells in red where the voice is loud">
+</picture>
+
+</div>
+
+| Category | Badges |
+|---|---|
+| License | [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue)](LICENSE.md) |
+| Release | [![Latest release](https://img.shields.io/github/v/release/omerfarukbasekin/GlobeDictate)](https://github.com/omerfarukbasekin/GlobeDictate/releases/latest) [![Downloads](https://img.shields.io/github/downloads/omerfarukbasekin/GlobeDictate/total)](https://github.com/omerfarukbasekin/GlobeDictate/releases) |
+| Platform | ![macOS 14 or later](https://img.shields.io/badge/macOS-14%2B-black?logo=apple) ![Apple silicon](https://img.shields.io/badge/Apple%20silicon-M1%2B-black) |
+| Built with | ![Swift 6.1](https://img.shields.io/badge/Swift-6.1-F05138?logo=swift&logoColor=white) ![Python 3.13](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white) |
+| Build | [![Tests](https://github.com/omerfarukbasekin/GlobeDictate/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/omerfarukbasekin/GlobeDictate/actions/workflows/tests.yml) |
+
+## Features
+
+- **Push to talk.** Hold <kbd>⌃</kbd><kbd>⌥</kbd><kbd>M</kbd>, speak, release.
+- **Types while you speak.** Words appear letter by letter and are corrected as more is heard.
+- **Private.** Speech recognition runs on your Mac. Audio and text are never sent anywhere.
+- **Turkish and English.** The spoken language is detected automatically.
+- **Careful with your work.** If you type, click or switch apps, live typing stops at once and the full text goes to the clipboard.
+- **Out of the way.** It lives in the menu bar and has no Dock icon.
+
+## Install
+
+**Requirements:** a Mac with Apple silicon (M1 or later), macOS 14 or later, about 2.5 GB of free disk space. Globe Dictate uses about 2.8 GB of memory while running. Intel Macs are not supported.
+
+1. Download `GlobeDictate-<version>-mac-arm64.dmg` from the [latest release](https://github.com/omerfarukbasekin/GlobeDictate/releases/latest), open it and drag **GlobeDictate** to **Applications**.
+2. Open it from Applications. The app is not notarized by Apple yet, so macOS blocks the first launch. Allow it once:
+   - **macOS 15 or later:** click **Done** in the warning. Go to **System Settings > Privacy & Security**, scroll to **Security**, click **Open Anyway** and confirm.
+   - **macOS 14:** Control-click the app, choose **Open**, then **Open** again.
+3. Click **Download model** (1.61 GB, once, from Hugging Face).
+4. Grant the **Microphone** and **Accessibility** permissions.
+
+**Updating:** quit the app, then drag the new version over the old one. macOS treats each version as a new app, so repeat steps 2 and 4. If the old Accessibility entry looks enabled but does not work, remove it with **−** and add the app again.
+
+## Use
+
+Hold <kbd>⌃</kbd><kbd>⌥</kbd><kbd>M</kbd>, wait for the globe, speak, and release. Wait for the globe to disappear before you press Return: the last words may still be corrected.
+
+| Where | How the text arrives |
+|---|---|
+| Terminal, iTerm2, Ghostty, Warp, kitty and other known terminals | Typed while you speak |
+| Mac apps that expose their text fields, such as TextEdit, Notes and Safari | Typed while you speak |
+| Chrome, VS Code, Slack and other Chromium or Electron apps | Pasted when you release the keys |
+
+Turn live typing off with **Type while speaking** in the menu.
+
+### Known limits
+
+- One recording lasts up to 120 seconds.
+- The shortcut cannot be changed yet.
+- Do not dictate into single-key screens such as y/n prompts or Vim's normal mode. Letters act as commands there.
+- Mixing Turkish and English in one sentence may not work reliably.
+
+## Privacy
+
+The app goes online only when you click **Download model**, and only for that download. Speech recognition then runs offline. Transcripts are never written to the log.
+
+## Roadmap
+
+**Next: v0.0.4**
+
+- Animation refinements
+- User interface changes
+
+See the [changelog](CHANGELOG.md) for what has shipped. Ideas are welcome in the [issues](https://github.com/omerfarukbasekin/GlobeDictate/issues).
+
+## Build from source
+
+You need the Command Line Tools (`xcode-select --install`; Xcode is not required) and Python 3.13 from [python.org](https://www.python.org/downloads/).
+
+```sh
+git clone https://github.com/omerfarukbasekin/GlobeDictate.git
+cd GlobeDictate
+scripts/install_sidecar.sh   # Python environment for speech recognition
+scripts/build_app.sh         # builds, signs and installs ~/Applications/GlobeDictate.app
+```
+
+Without an Apple Development certificate the build is signed ad hoc, and macOS asks for the permissions again after every build. [CONTRIBUTING.md](CONTRIBUTING.md) covers tests and packaging.
+
+### How it works
+
+| Part | Role |
+|---|---|
+| `Sources/GlobeDictate` | The Mac app: shortcut, recording, typing, menu, and the globe drawn with Metal |
+| `Sources/GlobeDictateCore` | Logic without system dependencies |
+| `sidecar` | A local Python process that runs Whisper large-v3-turbo with [MLX](https://github.com/ml-explore/mlx) |
+
+## Contributing
+
+Bug reports and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md), and please follow the [Code of Conduct](CODE_OF_CONDUCT.md). Report security problems privately, as described in [SECURITY.md](SECURITY.md).
+
+## License
+
+Globe Dictate is source-available and free for noncommercial use under the [PolyForm Noncommercial License 1.0.0](LICENSE.md).
+
+| | |
+|---|---|
+| ✅ Allowed | Personal and other noncommercial use, reading and changing the code, forking, sharing noncommercial versions |
+| ❌ Not allowed | Commercial use of the app or the code, including selling it or building it into a paid product |
+| ❌ Not allowed | Publishing your version under the Globe Dictate name, logo or artwork, see [TRADEMARKS.md](TRADEMARKS.md) |
+
+This table is a summary; the license text applies. Bundled third-party software keeps its own licenses, see [NOTICE](NOTICE).

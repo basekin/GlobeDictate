@@ -1,0 +1,54 @@
+import Foundation
+
+public struct TranscribeRequest: Codable, Equatable, Sendable {
+    public let id: Int
+    public let wav: String
+    /// A quick guess at a recording that is still going on. nil means a final text.
+    public let partial: Bool?
+    /// "tr" or "en" to skip the detection.
+    public let lang: String?
+
+    public init(id: Int, wav: String, isPartial: Bool = false, language: String? = nil) {
+        self.id = id
+        self.wav = wav
+        partial = isPartial ? true : nil
+        lang = language
+    }
+}
+
+public struct TranscribeResponse: Codable, Equatable, Sendable {
+    public var id: Int?
+    public var text: String?
+    public var lang: String?
+    public var ms: Int?
+    public var ready: Bool?
+    public var error: String?
+}
+
+extension TranscribeResponse {
+    /// `ms` is informational, so an odd value must not void the transcript: it is rounded, or nil.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(Int.self, forKey: .id)
+        text = try c.decodeIfPresent(String.self, forKey: .text)
+        lang = try c.decodeIfPresent(String.self, forKey: .lang)
+        ms = (try? c.decode(Double.self, forKey: .ms)).flatMap { Int(exactly: $0.rounded()) }
+        ready = try c.decodeIfPresent(Bool.self, forKey: .ready)
+        error = try c.decodeIfPresent(String.self, forKey: .error)
+    }
+}
+
+/// One JSON object per line, exchanged with the Python sidecar over stdin/stdout.
+public enum TranscriberCodec {
+    public static func encode(_ r: TranscribeRequest) -> Data {
+        // Encoding numbers and strings cannot fail; JSON escapes newlines inside the path.
+        var data = try! JSONEncoder().encode(r)
+        data.append(UInt8(ascii: "\n"))
+        return data
+    }
+
+    /// Nil when the line is not a JSON object of the expected shape.
+    public static func decode(line: String) -> TranscribeResponse? {
+        try? JSONDecoder().decode(TranscribeResponse.self, from: Data(line.utf8))
+    }
+}
