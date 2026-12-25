@@ -3,43 +3,72 @@ import Foundation
 import GlobeDictateCore
 import os
 
-enum HotkeyError: LocalizedError {
-    case inUse
-    case failed(OSStatus)
+enum HotkeyError: LocalizedError, Equatable {
+    case inUse(Shortcut)
+    case failed(Shortcut, OSStatus)
+    /// Only an event tap can see fn, and macOS does not allow one yet, or no longer.
+    case noAccess(Shortcut)
 
     var errorDescription: String? {
         switch self {
-        case .inUse: Text.hotkeyInUse()
-        case .failed(let status): Text.hotkeyFailed(status)
+        case .inUse(let shortcut): Text.hotkeyInUse(shortcut.name())
+        case .failed(let shortcut, let status): Text.hotkeyFailed(shortcut.name(), status)
+        case .noAccess(let shortcut): Text.hotkeyNoAccess(shortcut.name())
         }
     }
 }
 
-/// Reports presses and releases of ⌃⌥M. Main thread only; must live as long as the app.
+/// Reports presses and releases of the shortcut. Main thread only; must live as long as the app.
 ///
-/// While M is held, the same key is also registered with fewer modifiers: if ⌃ or ⌥ is released
-/// first, the repeating M would otherwise be typed into the focused app.
+/// There are two ways to notice it, and one is in use at a time. A shortcut with fn needs an event
+/// tap and with it the Accessibility permission. All others are registered with the system. While
+/// such a key is held, it is also registered with fewer modifiers: if a modifier is released
+/// first, the repeating key would otherwise be typed into the focused app.
 final class HotkeyMonitor {
+    /// What it needs from the system; replaced in tests.
+    struct System {
+        var hasAccess: () -> Bool = { AXIsProcessTrusted() }
+        var startTap: (ShortcutTap) -> Bool = { $0.start() }
+        var isSecureInput: () -> Bool = { IsSecureEventInputEnabled() }
+        var isKeyDown: (UInt32) -> Bool = PhysicalKeys.isDown
+        var flags: () -> CGEventFlags = { PhysicalKeys.flags }
+    }
+
     var onEvent: (HotkeyEvent) -> Void = { _ in }
-    /// Whether synthetic keys may be on their way.
-    var isTypingLive: () -> Bool = { false }
-    /// A later registration, after a keyboard layout change or a retry, failed (non-nil) or worked (nil).
+    /// Whether synthetic keys may have been on their way at that time.
+    var isTypingLive: (TimeInterval) -> Bool = { _ in false }
+    /// Whether `.tick` events are needed although the key is up.
+    var needsTicks: () -> Bool = { false }
+    /// The shortcut stopped working (non-nil) or works again (nil): after a keyboard layout change,
+    /// a retry, or a change of the Accessibility permission.
     var onRegistrationChange: (HotkeyError?) -> Void = { _ in }
 
     private static let signature: OSType = 0x4744_6374  // 'GDct'
     private static let mainID: UInt32 = 1
-    private static let guardModifiers = [0, controlKey, optionKey]
     private static let pollInterval = 0.03
+    private static let accessInterval = 1.0
 
-    private(set) var keyCode = UInt32(kVK_ANSI_M)
+    private(set) var shortcut: Shortcut
+    private var keyCode: UInt32
+    private let system: System
     /// How often the hotkey was pressed so far. Read on other threads too.
-    let pressCount = OSAllocatedUnfairLock(initialState: 0)
+    private let pressCount = OSAllocatedUnfairLock(initialState: 0)
     private var hotkey: EventHotKeyRef?
     private var guards: [EventHotKeyRef] = []
     private var handler: EventHandlerRef?
+    private var tap: ShortcutTap?
+    private var accessTimer: Timer?
+    private var onCapture: ((UInt32, Shortcut.Modifiers) -> Void)?
     private var press: HotkeyPressTracker?
     private var timer: Timer?
+    private var polledAt: TimeInterval = 0
     private var layoutChangedDuringPress = false
+
+    init(shortcut: Shortcut = .standard, system: System = System()) {
+        self.shortcut = shortcut
+        self.system = system
+        keyCode = KeyLayout.keyCode(of: shortcut)
+    }
 
     func start() throws {
         // The app is never active, so notifications must not wait for activation.
@@ -51,17 +80,193 @@ final class HotkeyMonitor {
         try register()
     }
 
-    /// Tries again if the hotkey could not be registered; the app that had it may be gone.
+    /// Changes the shortcut. If the new one cannot be used, the old one stays.
+    func use(_ new: Shortcut) throws {
+        let old = shortcut
+        onCapture = nil
+        tap?.change { $0.isCapturing = false }
+        shortcut = new
+        do {
+            try register()
+        } catch {
+            shortcut = old
+            // Its own trouble, if any, is known already.
+            try? register()
+            throw error
+        }
+    }
+
+    /// Tries again if the hotkey could not be registered; the app that had it may be gone, or the
+    /// permission given.
     func retryRegistration() {
-        if hotkey == nil { registerAgain() }
+        if !isRegistered, onCapture == nil { registerAgain() }
     }
 
     func unregister() {
         if let hotkey { UnregisterEventHotKey(hotkey) }
         hotkey = nil
+        tap?.stop()
+        tap = nil
+        accessTimer?.invalidate()
+        accessTimer = nil
+        endPress()
+    }
+
+    // MARK: - For the rest of the app
+
+    /// How live typing tells the shortcut from other keys, for one recording.
+    var watch: HotkeyWatch {
+        HotkeyWatch(
+            code: keyCode, presses: { [pressCount] in pressCount.withLock { $0 } },
+            otherPresses: tap.map { tap in { tap.otherKeyPresses } }
+        )
+    }
+
+    /// Whether a paste command would arrive as such. The tap keeps a held key from the app anyway.
+    var areKeysUp: Bool {
+        system.flags().isDisjoint(with: [.maskControl, .maskAlternate, .maskShift, .maskSecondaryFn])
+            && (tap != nil || !system.isKeyDown(keyCode))
+    }
+
+    // MARK: - Choosing another shortcut
+
+    /// Until `endCapture` or `use`, the shortcut does nothing, so that its keys can be chosen again.
+    /// `onCapture` gets the keys pressed with fn, which macOS might take for itself. All others
+    /// arrive in the window as usual.
+    func beginCapture(_ onCapture: @escaping (UInt32, Shortcut.Modifiers) -> Void) {
+        if let hotkey { UnregisterEventHotKey(hotkey) }
+        hotkey = nil
+        endPress()
+        self.onCapture = onCapture
+        if tap == nil { _ = startTap() }
+        tap?.change { $0.isCapturing = true }
+    }
+
+    func endCapture() {
+        guard onCapture != nil else { return }
+        onCapture = nil
+        tap?.change { $0.isCapturing = false }
+        registerAgain()
     }
 
     // MARK: - Registration
+
+    private var isRegistered: Bool { shortcut.needsEventTap ? tap != nil : hotkey != nil }
+
+    private func register() throws {
+        if let hotkey { UnregisterEventHotKey(hotkey) }
+        hotkey = nil
+        keyCode = KeyLayout.keyCode(of: shortcut)
+        if shortcut.needsEventTap {
+            try registerTap()
+        } else {
+            unregister()
+            try registerHotkey()
+        }
+        Log.hotkey.notice("registered, \(self.tap == nil ? "hotkey" : "event tap", privacy: .public)")
+    }
+
+    private func registerAgain() {
+        do {
+            try register()
+            onRegistrationChange(nil)
+        } catch {
+            onRegistrationChange(error as? HotkeyError)
+        }
+    }
+
+    @objc private func layoutChanged() {
+        guard press == nil else {
+            layoutChangedDuringPress = true
+            return
+        }
+        guard onCapture == nil, !isRegistered || KeyLayout.keyCode(of: shortcut) != keyCode else { return }
+        registerAgain()
+    }
+
+    // MARK: - Event tap
+
+    private func registerTap() throws {
+        watchAccess()
+        guard system.hasAccess() else {
+            tap?.stop()
+            tap = nil
+            throw HotkeyError.noAccess(shortcut)
+        }
+        if let tap {
+            tap.change { [keyCode, shortcut] in $0.watch(code: keyCode, modifiers: shortcut.modifiers) }
+        } else if !startTap() {
+            // Tried again every second, so not logged for good.
+            Log.hotkey.debug("the event tap could not be created")
+            throw HotkeyError.failed(shortcut, OSStatus(eventInternalErr))
+        }
+    }
+
+    private func startTap() -> Bool {
+        guard system.hasAccess() else { return false }
+        let new = ShortcutTap(ShortcutFilter(code: keyCode, modifiers: shortcut.modifiers), hasAccess: system.hasAccess)
+        new.onEvent = { [weak self, weak new] event, time in
+            guard let self, let new, tap === new else { return }
+            handle(event, at: time)
+        }
+        guard system.startTap(new) else { return false }
+        tap = new
+        watchAccess()
+        return true
+    }
+
+    /// macOS does not say when the permission is given or taken away. A tap must not outlive it: it
+    /// would hold up every key on the Mac.
+    private func watchAccess() {
+        guard accessTimer == nil else { return }
+        let timer = Timer(timeInterval: Self.accessInterval, repeats: true) { [weak self] _ in self?.checkAccess() }
+        timer.tolerance = 0.2
+        RunLoop.main.add(timer, forMode: .common)
+        accessTimer = timer
+    }
+
+    func checkAccess() {
+        let hasAccess = system.hasAccess()
+        if let tap {
+            guard !hasAccess else { return tap.revive() }
+            tap.stop()
+            self.tap = nil
+            Log.hotkey.error("Accessibility access is gone")
+            if shortcut.needsEventTap { onRegistrationChange(.noAccess(shortcut)) }
+        } else if hasAccess, onCapture == nil, shortcut.needsEventTap {
+            registerAgain()
+        }
+    }
+
+    private func handle(_ event: ShortcutFilter.Event, at time: TimeInterval) {
+        switch event {
+        case .captured(let code, let modifiers):
+            onCapture?(code, modifiers)
+        case .pressed:
+            guard onCapture == nil else { return }
+            beginPress(at: time)
+            onEvent(.pressed(at: time))
+        case .modifierReleased:
+            onEvent(.modifierReleased(at: time))
+        case .released:
+            press?.hotkeyReleased()
+            onEvent(.released(at: time))
+        }
+    }
+
+    // MARK: - Registered hotkey
+
+    private func registerHotkey() throws {
+        try installHandler()
+        let status = RegisterEventHotKey(
+            keyCode, shortcut.modifiers.carbon, EventHotKeyID(signature: Self.signature, id: Self.mainID),
+            GetEventDispatcherTarget(), OptionBits(kEventHotKeyExclusive), &hotkey
+        )
+        guard status == noErr else {
+            Log.hotkey.error("registration failed: \(status)")
+            throw status == eventHotKeyExistsErr ? HotkeyError.inUse(shortcut) : .failed(shortcut, status)
+        }
+    }
 
     private func installHandler() throws {
         guard handler == nil else { return }
@@ -76,44 +281,8 @@ final class HotkeyMonitor {
             },
             types.count, &types, Unmanaged.passUnretained(self).toOpaque(), &handler
         )
-        guard status == noErr else { throw HotkeyError.failed(status) }
+        guard status == noErr else { throw HotkeyError.failed(shortcut, status) }
     }
-
-    private func register() throws {
-        try installHandler()
-        unregister()
-        keyCode = KeyLayout.keyCode(for: "m") ?? UInt32(kVK_ANSI_M)
-        let status = RegisterEventHotKey(
-            keyCode, UInt32(controlKey | optionKey),
-            EventHotKeyID(signature: Self.signature, id: Self.mainID),
-            GetEventDispatcherTarget(), OptionBits(kEventHotKeyExclusive), &hotkey
-        )
-        guard status == noErr else {
-            Log.hotkey.error("registration failed: \(status)")
-            throw status == eventHotKeyExistsErr ? HotkeyError.inUse : HotkeyError.failed(status)
-        }
-        Log.hotkey.notice("registered, key code \(self.keyCode)")
-    }
-
-    @objc private func layoutChanged() {
-        guard press == nil else {
-            layoutChangedDuringPress = true
-            return
-        }
-        guard hotkey == nil || KeyLayout.keyCode(for: "m") ?? UInt32(kVK_ANSI_M) != keyCode else { return }
-        registerAgain()
-    }
-
-    private func registerAgain() {
-        do {
-            try register()
-            onRegistrationChange(nil)
-        } catch {
-            onRegistrationChange(error as? HotkeyError)
-        }
-    }
-
-    // MARK: - Events
 
     private func handle(_ event: EventRef) -> OSStatus {
         var id = EventHotKeyID()
@@ -127,16 +296,28 @@ final class HotkeyMonitor {
         // The event's own time: the main thread may have been busy since.
         let time = GetEventTime(event)
         if GetEventKind(event) == UInt32(kEventHotKeyPressed) {
-            beginPress(at: time)
-            onEvent(.pressed(at: time))
-        } else if Self.isRelease(
-            isTypingLive: isTypingLive(), isSecureInput: IsSecureEventInputEnabled(),
-            isKeyDown: PhysicalKeys.isHardwareDown(keyCode)
-        ) {
-            press?.hotkeyReleased()
-            onEvent(.released(at: time))
+            hotkeyPressed(at: time)
+        } else {
+            hotkeyReleased(at: time)
         }
         return noErr
+    }
+
+    func hotkeyPressed(at time: TimeInterval) {
+        // After a release that was doubted, the key that is still held is reported as pressed again.
+        guard press?.hotkeyWasReleased ?? true else { return }
+        beginPress(at: time)
+        addGuards()
+        onEvent(.pressed(at: time))
+    }
+
+    func hotkeyReleased(at time: TimeInterval) {
+        guard Self.isRelease(
+            isTypingLive: isTypingLive(time), isSecureInput: system.isSecureInput(),
+            isKeyDown: PhysicalKeys.isHardwareDown(keyCode)
+        ) else { return }
+        press?.hotkeyReleased()
+        onEvent(.released(at: time))
     }
 
     /// While our own keys are being sent, one of them might look like the release; polling will
@@ -145,31 +326,65 @@ final class HotkeyMonitor {
         !isTypingLive || isSecureInput || !isKeyDown
     }
 
+    private func addGuards() {
+        guard guards.isEmpty else { return }
+        for (index, modifiers) in shortcut.modifiers.properSubsets.enumerated() {
+            var guardKey: EventHotKeyRef?
+            let id = EventHotKeyID(signature: Self.signature, id: Self.mainID + 1 + UInt32(index))
+            let status = RegisterEventHotKey(
+                keyCode, modifiers.carbon, id, GetEventDispatcherTarget(), 0, &guardKey
+            )
+            if status == noErr, let guardKey {
+                guards.append(guardKey)
+            } else {
+                Log.hotkey.error("guard registration failed: \(status)")
+            }
+        }
+    }
+
+    // MARK: - Polling
+
     private func beginPress(at time: TimeInterval) {
-        if press == nil { pressCount.withLock { $0 += 1 } }
+        pressCount.withLock { $0 += 1 }
         press = HotkeyPressTracker(pressedAt: time)
-        addGuards()
         guard timer == nil else { return }
-        let timer = Timer(timeInterval: Self.pollInterval, repeats: true) { [weak self] _ in self?.poll() }
+        polledAt = GetCurrentEventTime()
+        let timer = Timer(timeInterval: Self.pollInterval, repeats: true) { [weak self] _ in
+            self?.poll(at: GetCurrentEventTime())
+        }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
 
-    private func poll() {
-        guard var current = press else { return }
-        let events = current.poll(
-            modifiersDown: PhysicalKeys.flags.isSuperset(of: [.maskControl, .maskAlternate]),
-            keyDown: PhysicalKeys.isDown(keyCode), at: GetCurrentEventTime()
-        )
-        press = current
-        if current.isOver { endPress() }
+    func poll(at now: TimeInterval) {
+        // The main thread was busy, as when a recording starts. Presses and releases that waited
+        // carry their own times, so they come first.
+        let isLate = now - polledAt > 2 * Self.pollInterval
+        polledAt = isLate ? now + Self.pollInterval : now
+        guard !isLate else { return }
+
+        if let tap, system.isSecureInput() { tap.change { $0.keysWereHidden() } }
+        var events = [HotkeyEvent.tick(at: now)]
+        if var current = press {
+            events = current.poll(
+                modifiersDown: system.flags().isSuperset(of: shortcut.modifiers.flags), keyDown: isKeyDown, at: now
+            )
+            press = current
+        }
+        if press?.isOver == true { endPress() }
         events.forEach(onEvent)
+        if press == nil, !needsTicks() { stopPolling() }
+    }
+
+    /// The tap knows best, but it misses the release while the keyboard is hidden from it by secure
+    /// input, or if the system switched it off for a moment.
+    private var isKeyDown: Bool {
+        if let tap, tap.isHeld, !system.isSecureInput() { return true }
+        return system.isKeyDown(keyCode)
     }
 
     private func endPress() {
         press = nil
-        timer?.invalidate()
-        timer = nil
         guards.forEach { UnregisterEventHotKey($0) }
         guards = []
         if layoutChangedDuringPress {
@@ -178,19 +393,18 @@ final class HotkeyMonitor {
         }
     }
 
-    private func addGuards() {
-        guard guards.isEmpty else { return }
-        for (index, modifiers) in Self.guardModifiers.enumerated() {
-            var guardKey: EventHotKeyRef?
-            let id = EventHotKeyID(signature: Self.signature, id: Self.mainID + 1 + UInt32(index))
-            let status = RegisterEventHotKey(
-                keyCode, UInt32(modifiers), id, GetEventDispatcherTarget(), 0, &guardKey
-            )
-            if status == noErr, let guardKey {
-                guards.append(guardKey)
-            } else {
-                Log.hotkey.error("guard registration failed: \(status)")
-            }
-        }
+    private func stopPolling() {
+        timer?.invalidate()
+        timer = nil
+    }
+}
+
+extension Shortcut.Modifiers {
+    /// Without fn, which registered hotkeys do not know.
+    var carbon: UInt32 {
+        let keys: [(Shortcut.Modifiers, Int)] = [
+            (.control, controlKey), (.option, optionKey), (.shift, shiftKey), (.command, cmdKey),
+        ]
+        return keys.reduce(0) { contains($1.0) ? $0 | UInt32($1.1) : $0 }
     }
 }

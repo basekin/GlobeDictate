@@ -89,12 +89,31 @@ public enum Text: String, CaseIterable, Sendable {
     case runtimeIncomplete = "runtime.incomplete"
     case runtimeNoPython = "runtime.noPython"
 
+    // The shortcut and its window
+    case stateHandsFree = "state.handsFree"
+    case menuShortcut = "menu.shortcut"
+    case hotkeyNoAccess = "hotkey.noAccess"
+    case keySpace = "key.space"
+    case shortcutTitle = "shortcut.title"
+    case shortcutHold = "shortcut.hold"
+    case shortcutDouble = "shortcut.double"
+    case shortcutChange = "shortcut.change"
+    case shortcutCancel = "shortcut.cancel"
+    case shortcutReset = "shortcut.reset"
+    case shortcutPress = "shortcut.press"
+    case shortcutPressHint = "shortcut.pressHint"
+    case shortcutNotAllowed = "shortcut.notAllowed"
+    case shortcutIsCommand = "shortcut.isCommand"
+    case menuFinishDictation = "menu.finishDictation"
+    case menuSupport = "menu.support"
+    case menuSupportWhy = "menu.support.why"
+
     public var english: String {
         switch self {
         case .stateListening: "Listening…"
         case .stateModelMissing: "Speech model not downloaded yet"
         case .stateLoading: "Getting ready…"
-        case .stateReady: "Ready (hold ⌃⌥M and speak)"
+        case .stateReady: "Ready (hold %@ and speak)"
         case .stateTranscribing: "Transcribing…"
         case .stateError: "Error: %@"
         case .menuRestart: "Restart"
@@ -106,16 +125,17 @@ public enum Text: String, CaseIterable, Sendable {
         case .menuLaunchAtLogin: "Launch at login"
         case .menuCheckPermissions: "Check permissions"
         case .menuQuit: "Quit"
+        case .menuSupport: "☕ Buy me a coffee ($5)…"
+        case .menuSupportWhy: "Globe Dictate is free, without ads or tracking. A coffee helps pay for the next version."
 
         case .permissionsTitle: "Globe Dictate Permissions"
         case .permissionsIntro:
-            "Globe Dictate turns what you say while ⌃⌥M is held into text. It needs two permissions:"
+            "Globe Dictate turns what you say while %@ is held into text. It needs two permissions:"
         case .permissionsMicrophone: "Microphone"
-        case .permissionsMicrophoneWhy:
-            "To record your speech while you hold the shortcut. Audio never leaves this Mac."
+        case .permissionsMicrophoneWhy: "To record your speech while you dictate. Audio never leaves this Mac."
         case .permissionsAccessibility: "Accessibility"
         case .permissionsAccessibilityWhy:
-            "To paste text where the cursor is. Without it, the text is left on the clipboard."
+            "To notice a shortcut with fn and to type text where the cursor is. Without it, such a shortcut does nothing, and text is left on the clipboard."
         case .permissionsGranted: "Allowed"
         case .permissionsGrant: "Allow…"
 
@@ -173,8 +193,8 @@ public enum Text: String, CaseIterable, Sendable {
         case .recordingNotTranscribed: "The last recording could not be transcribed"
         case .recordingLost: "The last recording was lost: transcription was interrupted"
         case .launchAtLoginFailed: "Could not change launch at login"
-        case .hotkeyInUse: "Another app is using the ⌃⌥M shortcut"
-        case .hotkeyFailed: "The ⌃⌥M shortcut could not be registered (%d)"
+        case .hotkeyInUse: "Another app is using the %@ shortcut"
+        case .hotkeyFailed: "The %@ shortcut could not be registered (%d)"
         case .microphoneMissing: "No microphone found"
         case .microphoneFailed: "The microphone could not be started"
 
@@ -187,6 +207,22 @@ public enum Text: String, CaseIterable, Sendable {
         case .sidecarClosed: "The transcription process closed unexpectedly"
         case .runtimeIncomplete: "The app is incomplete; download and install GlobeDictate again"
         case .runtimeNoPython: "No Python environment; run scripts/install_sidecar.sh"
+
+        case .stateHandsFree: "Listening… (press %@ to finish)"
+        case .menuShortcut: "Shortcut…"
+        case .hotkeyNoAccess: "%@ does not work without the Accessibility permission"
+        case .keySpace: "Space"
+        case .shortcutTitle: "Globe Dictate Shortcut"
+        case .shortcutHold: "Hold it, speak, and let go."
+        case .shortcutDouble: "Hands-free: press the key twice quickly and speak; press once more to finish."
+        case .shortcutChange: "Change…"
+        case .shortcutCancel: "Cancel"
+        case .shortcutReset: "Reset to default"
+        case .shortcutPress: "Press the new shortcut"
+        case .shortcutPressHint: "A key together with fn, ⌃ or ⌥, or a function key alone. Esc leaves it as it is."
+        case .menuFinishDictation: "Finish dictation"
+        case .shortcutIsCommand: "%@ would block a command in other apps. Add fn, ⌃ or ⌥."
+        case .shortcutNotAllowed: "%@ alone would get in the way of typing. Add fn, ⌃ or ⌥."
         }
     }
 

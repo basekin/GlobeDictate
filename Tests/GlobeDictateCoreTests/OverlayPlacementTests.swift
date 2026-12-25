@@ -2,47 +2,37 @@ import CoreGraphics
 import Testing
 @testable import GlobeDictateCore
 
-private let overlaySize = CGSize(width: 160, height: 160)
 private let mainScreen = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+private let gap = OverlayPlacement.bottomGap
 
-@Test func overlayBottomRightOfCursor() {
-    let f = OverlayPlacement.frame(cursor: .init(x: 500, y: 500), size: overlaySize, visibleFrame: mainScreen)
-    #expect(f == CGRect(x: 524, y: 316, width: 160, height: 160))
+@Test func overlayAtTheBottomCentreOfTheVisibleFrame() {
+    let size = CGSize(width: 128, height: 128)
+    #expect(OverlayPlacement.bottomCentre(size: size, in: mainScreen)
+        == CGRect(x: 896, y: gap, width: 128, height: 128))
 }
 
-@Test func overlayClampedToScreenEdge() {
-    let f = OverlayPlacement.frame(cursor: .init(x: 1900, y: 20), size: overlaySize, visibleFrame: mainScreen)
-    #expect(f == CGRect(x: 1760, y: 0, width: 160, height: 160))
+@Test func overlayStaysAboveTheDockAtTheBottom() {
+    // The Dock takes the lower 70 pt, and the menu bar the upper 25.
+    let visible = CGRect(x: 0, y: 70, width: 1920, height: 985)
+    let f = OverlayPlacement.bottomCentre(size: CGSize(width: 240, height: 240), in: visible)
+    #expect(f == CGRect(x: 840, y: 70 + gap, width: 240, height: 240))
 }
 
-@Test func overlayClampedToTopLeftWhenCursorIsOutsideVisibleFrame() {
-    // Menu bar and Dock areas are outside the visible frame but the cursor can be there.
-    let visible = CGRect(x: 80, y: 0, width: 1840, height: 800)
-    let f = OverlayPlacement.frame(cursor: .init(x: 0, y: 1075), size: overlaySize, visibleFrame: visible)
-    #expect(f == CGRect(x: 80, y: 640, width: 160, height: 160))
+@Test func overlayIsCentredBesideADockAtTheSide() {
+    // The Dock at the left takes 80 pt of the width: the centre is that of the free part.
+    let visible = CGRect(x: 80, y: 0, width: 1840, height: 1055)
+    let f = OverlayPlacement.bottomCentre(size: CGSize(width: 128, height: 128), in: visible)
+    #expect(f == CGRect(x: 936, y: gap, width: 128, height: 128))
 }
 
-@Test func overlayOnSecondaryScreen() {
+@Test func overlayOnScreensWithAnyOrigin() {
+    let size = CGSize(width: 128, height: 128)
     let secondary = CGRect(x: 1920, y: 0, width: 1920, height: 1080)
-    let f = OverlayPlacement.frame(cursor: .init(x: 3830, y: 900), size: overlaySize, visibleFrame: secondary)
-    #expect(secondary.contains(f))
-    #expect(f == CGRect(x: 3680, y: 716, width: 160, height: 160))
-}
-
-@Test func overlayOnScreenWithNegativeOrigin() {
-    let visible = CGRect(x: -1920, y: -1080, width: 1920, height: 1080)
-    let inside = OverlayPlacement.frame(cursor: .init(x: -1000, y: -500), size: overlaySize, visibleFrame: visible)
-    #expect(inside == CGRect(x: -976, y: -684, width: 160, height: 160))
-    let corner = OverlayPlacement.frame(cursor: .init(x: -5, y: -1075), size: overlaySize, visibleFrame: visible)
-    #expect(corner == CGRect(x: -160, y: -1080, width: 160, height: 160))
-}
-
-@Test func overlayCenteredInVisibleFrame() {
-    let size = CGSize(width: 240, height: 240)
-    #expect(OverlayPlacement.centered(size: size, in: mainScreen)
-        == CGRect(x: 840, y: 420, width: 240, height: 240))
-    #expect(OverlayPlacement.centered(size: size, in: CGRect(x: -1920, y: -1080, width: 1920, height: 1080))
-        == CGRect(x: -1080, y: -660, width: 240, height: 240))
+    #expect(OverlayPlacement.bottomCentre(size: size, in: secondary)
+        == CGRect(x: 2816, y: gap, width: 128, height: 128))
+    let below = CGRect(x: -1920, y: -1080, width: 1920, height: 1055)
+    #expect(OverlayPlacement.bottomCentre(size: size, in: below)
+        == CGRect(x: -1024, y: -1080 + gap, width: 128, height: 128))
 }
 
 @Test func onlyAVisibleMenuBarItemCounts() {

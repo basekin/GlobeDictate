@@ -2,7 +2,7 @@ import Foundation
 
 /// Follows one press of the hotkey by polling the keyboard state until the key is physically up.
 ///
-/// The hotkey itself only reports the key. Polling adds the release of ⌃/⌥, and tells how long the
+/// The hotkey itself only reports the key. Polling adds the release of a modifier, and tells how long the
 /// key can still auto-repeat into the focused app. A state that was never seen "down" is not
 /// trusted when it reads "up", because polling may be blind under Secure Keyboard Entry.
 public struct HotkeyPressTracker: Sendable {
@@ -11,9 +11,10 @@ public struct HotkeyPressTracker: Sendable {
     private let limit: TimeInterval
     private var sawModifiers = false
     private var sawKey = false
-    private var hotkeyWasReleased = false
+    public private(set) var hotkeyWasReleased = false
 
-    /// `limit` bounds the tracking if the key looks stuck; it must exceed the longest recording.
+    /// `limit` bounds the tracking if the key looks stuck; it must exceed the longest
+    /// recording with the key held (hands-free, the key is up).
     public init(pressedAt: TimeInterval, limit: TimeInterval = 125) {
         self.pressedAt = pressedAt
         self.limit = limit

@@ -83,10 +83,11 @@ final class AudioRecorder {
     /// The recording under way.
     var audio: RecordedAudio? { recording }
 
-    /// Ends the recording and returns all of it. Waits briefly for the audio still under way.
-    func stop() -> [Float] {
+    /// Ends the recording and returns all of it. Waits briefly for the audio still under way, unless
+    /// the microphone has to be off at once.
+    func stop(atOnce: Bool = false) -> [Float] {
         guard let recording else { return [] }
-        if capture != nil { recording.waitForNextBuffer(timeout: Self.lastBufferTimeout) }
+        if capture != nil, !atOnce { recording.waitForNextBuffer(timeout: Self.lastBufferTimeout) }
         endCapture()
         return recording.samples()
     }

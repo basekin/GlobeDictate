@@ -6,8 +6,8 @@ enum TypedKey: Equatable {
     case text(String)
     case backspace
 
-    /// Key down and key up. ⌃⌥ are physically held while these are sent, so the flags are set
-    /// explicitly to none.
+    /// Key down and key up. The shortcut's modifiers may be physically held while these are sent, so the
+    /// flags are set explicitly to none.
     func events(from source: CGEventSource) -> [CGEvent] {
         let code = self == .backspace ? kVK_Delete : 0
         return [true, false].compactMap { isDown in
@@ -42,6 +42,16 @@ struct CaretReading: Equatable {
     var position: Int
     var selectedLength: Int
     var textBefore: String
+}
+
+/// How the shortcut is told from the keys that the user types.
+struct HotkeyWatch {
+    var code: UInt32
+    /// How often it was pressed so far.
+    var presses: () -> Int
+    /// Presses of other keys, counted by the event tap. nil without one: then they are worked out
+    /// from what the hardware reports, which for a key that the tap swallows is not documented.
+    var otherPresses: (() -> Int)?
 }
 
 /// Watches the real keyboard, mouse and focus, and sends keys. Its functions may be used on the
@@ -79,13 +89,11 @@ final class TypingSystem {
     private static let modifierKeys = kVK_RightCommand...kVK_Function
 
     private let calls: Calls
-    private let hotkeyCode: CGKeyCode
-    private let hotkeyPresses: () -> Int
+    private let hotkey: HotkeyWatch
     private let source = CGEventSource(stateID: .privateState)
 
-    init(hotkeyCode: UInt32, hotkeyPresses: @escaping () -> Int, calls: Calls = Calls()) {
-        self.hotkeyCode = CGKeyCode(hotkeyCode)
-        self.hotkeyPresses = hotkeyPresses
+    init(hotkey: HotkeyWatch, calls: Calls = Calls()) {
+        self.hotkey = hotkey
         self.calls = calls
         // By default the real keyboard is ignored for a moment after a synthetic event.
         source?.localEventsSuppressionInterval = 0
@@ -205,14 +213,20 @@ final class TypingSystem {
         // Looking at every key takes 0.1 ms; there is no need to if none was pressed.
         let wasPressed = earlier.map { $0.keyDowns != keyDowns } ?? false
         let isOtherKeyDown = wasPressed && (CGKeyCode(0)...127).contains {
-            $0 != hotkeyCode && !Self.modifierKeys.contains(Int($0)) && calls.isKeyDown(hardware, $0)
+            $0 != CGKeyCode(hotkey.code) && !Self.modifierKeys.contains(Int($0)) && calls.isKeyDown(hardware, $0)
+        }
+        let clicks = calls.count(hardware, .leftMouseDown) &+ calls.count(hardware, .rightMouseDown)
+            &+ calls.count(hardware, .otherMouseDown)
+        if let otherPresses = hotkey.otherPresses {
+            return InputSnapshot(
+                keyDowns: keyDowns, keyUps: 0, clicks: clicks, hotkeyPresses: 0, isHotkeyDown: false,
+                isOtherKeyDown: isOtherKeyDown, otherKeyPresses: otherPresses()
+            )
         }
         return InputSnapshot(
-            keyDowns: keyDowns, keyUps: calls.count(hardware, .keyUp),
-            clicks: calls.count(hardware, .leftMouseDown) &+ calls.count(hardware, .rightMouseDown)
-                &+ calls.count(hardware, .otherMouseDown),
-            hotkeyPresses: hotkeyPresses(),
-            isHotkeyDown: calls.isKeyDown(hardware, hotkeyCode), isOtherKeyDown: isOtherKeyDown
+            keyDowns: keyDowns, keyUps: calls.count(hardware, .keyUp), clicks: clicks,
+            hotkeyPresses: hotkey.presses(),
+            isHotkeyDown: calls.isKeyDown(hardware, CGKeyCode(hotkey.code)), isOtherKeyDown: isOtherKeyDown
         )
     }
 

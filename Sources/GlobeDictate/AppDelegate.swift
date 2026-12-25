@@ -8,19 +8,35 @@ import GlobeDictateCore
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private static var noMicrophoneAccess: String { Text.noMicrophoneAccess() }
 
-    private let hotkeyMonitor = HotkeyMonitor()
+    private let hotkeyMonitor = HotkeyMonitor(shortcut: ShortcutSetting.shortcut)
     private let recorder = AudioRecorder()
     private let transcriber = SidecarTranscriber(model: WhisperModel.selected.rawValue)
-    private let inserter = TextInserter()
+    private let presence = UserPresence()
+    private lazy var inserter = TextInserter(system: .init(
+        isUserAway: { [presence] in MainActor.assumeIsolated { presence.isAway } },
+        areHotkeyKeysUp: { [hotkeyMonitor] in hotkeyMonitor.areKeysUp }
+    ))
     private let mask = LandMask.bundled()
     private lazy var statusItem = StatusItemController(mask: mask)
     private let permissionsWindow = PermissionsWindow()
+    private lazy var shortcutWindow = ShortcutWindow(.init(
+        shortcut: { [hotkeyMonitor] in hotkeyMonitor.shortcut },
+        use: { [weak self] in try self?.use($0) },
+        beginCapture: { [weak self] onCapture in
+            // The shortcut could not end it any more.
+            self?.endDictation()
+            self?.hotkeyMonitor.beginCapture(onCapture)
+        },
+        endCapture: { [hotkeyMonitor] in hotkeyMonitor.endCapture() }
+    ))
     private let modelWindow = ModelWindow(downloader: ModelDownloader())
     /// Nothing works until the user has downloaded the model or chosen one that is there.
     private var isModelMissing = !WhisperModel.selected.isDownloaded
     private var overlay: OverlayPresenting = NoOverlay()
 
     private var hotkey = HotkeyStateMachine()
+    /// While its actions are carried out, `hotkey` is ahead of the recorder.
+    private var isPerforming = false
     private var machine = AppStateMachine()
     private var waitingEvents: [AppEvent] = []
     private var isHandlingEvents = false
@@ -29,10 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         conditions: { [weak self] in self?.liveConditions },
         audio: { [recorder] in recorder.audio },
         makeTyper: { [hotkeyMonitor] in
-            LiveTyper(system: TypingSystem(
-                hotkeyCode: hotkeyMonitor.keyCode,
-                hotkeyPresses: { [pressCount = hotkeyMonitor.pressCount] in pressCount.withLock { $0 } }
-            ).typerSystem)
+            LiveTyper(system: TypingSystem(hotkey: hotkeyMonitor.watch).typerSystem)
         },
         guess: { [transcriber] in transcriber.guess($0, language: $1, completion: $2) }
     ))
@@ -40,7 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hotkeyProblem: String?
     /// The last thing that went wrong with a dictation; cleared when the next one starts.
     private var dictationProblem: String?
-    private var activity: NSObjectProtocol?
+    private var activity: (token: NSObjectProtocol, isRecording: Bool)?
     private var terminationSignal: DispatchSourceSignal?
 
     // MARK: - Life cycle
@@ -68,7 +81,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The first steps that make sense only once there is a model.
     private func startWithModel() {
         transcriber.start()
-        if !Permission.allGranted { permissionsWindow.show() }
+        if !Permission.allGranted { showPermissions() }
+    }
+
+    private func showPermissions() {
+        permissionsWindow.shortcut = hotkeyMonitor.shortcut.name()
+        permissionsWindow.show()
     }
 
     /// Only the default model can be downloaded.
@@ -115,8 +133,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func connect() {
         hotkeyMonitor.onEvent = { [weak self] event in self?.handle(event) }
-        hotkeyMonitor.isTypingLive = { [weak self] in self?.liveTyping.isActive == true }
+        hotkeyMonitor.isTypingLive = { [weak self] time in
+            guard let self else { return false }
+            return liveTyping.isActive(time - hotkey.startedAt)
+        }
+        hotkeyMonitor.needsTicks = { [weak self] in self?.hotkey.isActive == true }
         hotkeyMonitor.onRegistrationChange = { [weak self] error in
+            // Nothing else could end a hands-free recording.
+            if error != nil { self?.endDictation() }
             self?.hotkeyProblem = error?.localizedDescription
             self?.updateStatus()
         }
@@ -124,27 +148,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.overlay.update(features)
             self?.statusItem.update(features)
         }
-        recorder.onLost = { [weak self] error in self?.report(error.localizedDescription) }
+        recorder.onLost = { [weak self] error in
+            guard let self else { return }
+            report(error.localizedDescription)
+            // With the key held, the user lets go soon. Hands-free, minutes of speech would be missed.
+            if hotkey.isHandsFree { endDictation() }
+        }
+        presence.onLeave = { [weak self] in
+            // The microphone first, then the keys that may still be sent for earlier recordings.
+            self?.endDictation()
+            self?.liveTyping.halt()
+        }
         transcriber.onReady = { [weak self] in self?.send(.modelReady) }
         transcriber.onCrash = { [weak self] in self?.send(.sidecarCrashed) }
         inserter.onMissingPermission = { [weak self] in
             self?.report(Text.noAccessibility())
-            self?.permissionsWindow.show()
+            self?.showPermissions()
         }
         inserter.onProblem = { [weak self] problem in self?.report(problem) }
         permissionsWindow.onGranted = { [weak self] permission in
-            if permission == .microphone { self?.microphoneGranted() }
+            switch permission {
+            case .microphone: self?.microphoneGranted()
+            case .accessibility: self?.hotkeyMonitor.checkAccess()
+            }
         }
         modelWindow.onFinished = { [weak self] in self?.modelArrived() }
         statusItem.onDownloadModel = { [weak self] in self?.showModelWindow() }
         statusItem.onOpen = { [weak self] in self?.hotkeyMonitor.retryRegistration() }
         statusItem.onSelectModel = { [weak self] model in self?.select(model) }
+        statusItem.onFinishDictation = { [weak self] in self?.endDictation() }
+        statusItem.onChooseShortcut = { [weak self] in self?.shortcutWindow.show() }
         statusItem.onToggleLiveTyping = { LiveTypingSetting.isOn.toggle() }
         statusItem.onToggleLaunchAtLogin = { [weak self] in self?.toggleLaunchAtLogin() }
-        statusItem.onCheckPermissions = { [weak self] in self?.permissionsWindow.show() }
+        statusItem.onCheckPermissions = { [weak self] in self?.showPermissions() }
         statusItem.onRestart = { [weak self] in self?.send(.userRestart) }
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(didWake), name: NSWorkspace.didWakeNotification, object: nil
+        )
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(willSleep), name: NSWorkspace.willSleepNotification, object: nil
         )
     }
 
@@ -155,6 +197,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         source.setEventHandler { NSApp.terminate(nil) }
         source.resume()
         terminationSignal = source
+    }
+
+    /// A hands-free recording must not go on when the Mac is opened again.
+    @objc private func willSleep() {
+        endDictation()
     }
 
     @objc private func didWake() {
@@ -191,6 +238,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         isHandlingEvents = false
+        if !recorder.isRecording, !isPerforming { hotkey.reset() }
         if machine.state == .ready { overlay.finishStartup() }
         if machine.state != previous {
             Log.app.notice("state: \(String(describing: self.machine.state), privacy: .public)")
@@ -244,15 +292,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Recording
 
     private func handle(_ event: HotkeyEvent) {
-        switch hotkey.handle(event) {
-        case .start: startRecording()
-        case .finish: finishRecording()
-        case .cancel: cancelRecording()
-        case nil: break
+        perform(hotkey.handle(event))
+    }
+
+    private func perform(_ actions: [HotkeyAction]) {
+        isPerforming = true
+        for action in actions {
+            switch action {
+            case .start: startRecording()
+            case .finish: finishRecording(isAttended: true)
+            case .finishUnattended: finishRecording(isAttended: false)
+            case .cancel: cancelRecording()
+            case .goHandsFree: updateStatus()
+            }
         }
+        isPerforming = false
+        // It could not start, or something else ended it: the next press is a first one.
+        if !recorder.isRecording { hotkey.reset() }
+    }
+
+    /// Ends a recording that the shortcut would have to end. Its text is not pasted.
+    private func endDictation() {
+        perform(hotkey.stop())
+    }
+
+    private func use(_ shortcut: Shortcut) throws {
+        endDictation()
+        try hotkeyMonitor.use(shortcut)
+        ShortcutSetting.shortcut = shortcut
+        hotkeyProblem = nil
+        updateStatus()
     }
 
     private func startRecording() {
+        guard !presence.isAway else { return }
         guard !isModelMissing, !isModelRepairable else {
             showModelWindow()
             return
@@ -262,7 +335,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
                 Permission.microphone.request { [weak self] in self?.microphoneGranted() }
             } else {
-                permissionsWindow.show()
+                showPermissions()
             }
             return
         }
@@ -273,7 +346,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         LiveConditions(
             isTurnedOn: LiveTypingSetting.isOn, isModelFree: machine.state == .listening,
             hasAccess: Permission.accessibility.isGranted, isSecureInput: IsSecureEventInputEnabled(),
-            isOwnAppActive: NSApp.isActive, isEarlierTextDone: false
+            isOwnAppActive: NSApp.isActive, isEarlierTextDone: false,
+            isUndecided: hotkey.isUndecided
         )
     }
 
@@ -289,10 +363,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func finishRecording() {
+    /// `isAttended`: the user ended it, so the text belongs where the focus is.
+    private func finishRecording(isAttended: Bool) {
         guard recorder.isRecording else { return }
+        let isAway = presence.isAway
+        // Behind the lock screen nothing comes before switching off the microphone.
+        let early = isAway ? recorder.stop(atOnce: true) : nil
+        if isAway { liveTyping.halt() }
         let live = liveTyping.recordingEnded()
-        let samples = recorder.stop()
+        let samples = early ?? recorder.stop()
         let loudest = loudestWindowRMS(samples)
         Log.audio.notice("recorded \(Double(samples.count) / 16_000, format: .fixed(precision: 1)) s, loudest window RMS \(loudest)")
         guard !isSilentThroughout(samples) else {
@@ -305,7 +384,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         do {
             let wav = try TemporaryRecordings.write(samples)
-            liveTyping.expectText(of: wav, for: live)
+            liveTyping.expectText(of: wav, for: live, mayPaste: isAttended)
             send(.recordingFinished(wav: wav))
         } catch {
             Log.app.error("recording could not be written")
@@ -333,7 +412,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         send(.userRestart)
         if isFirstStart {
             modelWindow.closeIfIdle()
-            if !Permission.allGranted { permissionsWindow.show() }
+            if !Permission.allGranted { showPermissions() }
         }
     }
 
@@ -358,26 +437,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func updateStatus() {
         var state = machine.state
-        var problems = [hotkeyProblem, dictationProblem]
+        var problems = [dictationProblem]
         if let reason = transcriber.failureReason {
             if case .error = state { state = .error(reason) } else { problems.append(reason) }
         }
         statusItem.status = StatusItemController.Status(
-            state: state, isRecording: machine.isRecording, isModelMissing: isModelMissing,
+            state: state, isRecording: machine.isRecording, isHandsFree: hotkey.isHandsFree,
+            shortcut: hotkeyMonitor.shortcut.name(), shortcutProblem: hotkeyProblem, isModelMissing: isModelMissing,
             isModelRepairable: isModelRepairable, problems: problems.compactMap { $0 }
         )
     }
 
-    /// Keeps macOS from slowing the app down in the background while the user waits for text.
+    /// Keeps macOS from slowing the app down in the background while the user waits for text, and the
+    /// screen from being switched off and locked during a long hands-free recording.
     private func updateActivity() {
-        let isWorking = machine.isRecording || machine.state == .transcribing
-        if isWorking, activity == nil {
-            activity = ProcessInfo.processInfo.beginActivity(
-                options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason: "Dictation"
-            )
-        } else if !isWorking, let activity {
-            ProcessInfo.processInfo.endActivity(activity)
-            self.activity = nil
+        let isRecording = machine.isRecording
+        let isWorking = isRecording || machine.state == .transcribing
+        guard isWorking != (activity != nil) || isRecording != (activity?.isRecording ?? false) else { return }
+        let old = activity?.token
+        activity = nil
+        if isWorking {
+            var options: ProcessInfo.ActivityOptions = [.userInitiatedAllowingIdleSystemSleep, .latencyCritical]
+            if isRecording { options.insert(.idleDisplaySleepDisabled) }
+            activity = (ProcessInfo.processInfo.beginActivity(options: options, reason: "Dictation"), isRecording)
         }
+        if let old { ProcessInfo.processInfo.endActivity(old) }
     }
 }

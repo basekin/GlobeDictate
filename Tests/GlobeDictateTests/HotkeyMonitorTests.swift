@@ -1,11 +1,25 @@
+import AppKit
 import Carbon
+import GlobeDictateCore
 import Testing
 @testable import GlobeDictate
+
+private let controlOptionM = Shortcut(character: "m", code: 46, modifiers: [.control, .option])
+
+/// Made-up key events, handed straight to the tap's handler. None is posted.
+private func keyEvent(_ code: UInt32, _ isDown: Bool, _ flags: CGEventFlags = .maskSecondaryFn, isRepeat: Bool = false) -> CGEvent {
+    let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: isDown)!
+    event.flags = flags
+    event.setIntegerValueField(.keyboardEventAutorepeat, value: isRepeat ? 1 : 0)
+    // As from the keyboard. Events made here carry this process's number.
+    event.setIntegerValueField(.eventSourceUnixProcessID, value: 0)
+    return event
+}
 
 @MainActor
 @Suite struct HotkeyMonitorTests {
     /// The event handler keeps a pointer to the monitor, so it is never released.
-    private static let monitor = HotkeyMonitor()
+    private static let monitor = HotkeyMonitor(shortcut: controlOptionM)
 
     @Test func reportedReleaseIsDoubtedOnlyWhileTypingLive() {
         for isSecure in [true, false] {
@@ -34,7 +48,8 @@ import Testing
         monitor.onRegistrationChange = { changes.append($0?.localizedDescription) }
         #expect(throws: HotkeyError.self) { try monitor.start() }
         monitor.retryRegistration()
-        #expect(changes == [HotkeyError.inUse.localizedDescription])
+        #expect(changes == [HotkeyError.inUse(controlOptionM).localizedDescription])
+        #expect(changes[0]?.contains("⌃⌥M") == true)
 
         UnregisterEventHotKey(blocker)
         monitor.retryRegistration()
@@ -43,5 +58,236 @@ import Testing
         monitor.retryRegistration()
         #expect(changes.count == 2)
         monitor.unregister()
+    }
+
+    @Test func fnIsLeftToTheTap() {
+        #expect(Shortcut.Modifiers([.control, .option]).carbon == UInt32(controlKey | optionKey))
+        #expect(Shortcut.Modifiers([.shift, .command]).carbon == UInt32(shiftKey | cmdKey))
+        #expect(Shortcut.Modifiers.fn.carbon == 0)
+    }
+}
+
+/// The monitor with an event tap that is never really created.
+@MainActor
+@Suite(.serialized)
+final class TapMonitorTests {
+    private var hasAccess = true
+    private var canStart = true
+    private var isSecure = false
+    private var physicalKeys: Set<UInt32> = []
+    private var flags: CGEventFlags = []
+    private var taps: [ShortcutTap] = []
+    private var events: [HotkeyEvent] = []
+    private var changes: [HotkeyError?] = []
+    private let m = KeyLayout.keyCode(of: .standard)
+    private lazy var monitor: HotkeyMonitor = {
+        let monitor = HotkeyMonitor(shortcut: .standard, system: .init(
+            hasAccess: { self.hasAccess },
+            startTap: {
+                if self.canStart { self.taps.append($0) }
+                return self.canStart
+            },
+            isSecureInput: { self.isSecure }, isKeyDown: { self.physicalKeys.contains($0) }, flags: { self.flags }
+        ))
+        monitor.onEvent = { self.events.append($0) }
+        monitor.onRegistrationChange = { self.changes.append($0) }
+        return monitor
+    }()
+
+    /// Hands events to the tap as its thread does, and lets the main queue deliver what follows.
+    private func send(_ all: CGEvent...) async -> [Bool] {
+        let swallowed = all.map { event in taps.last!.handle(event.type, event) }
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        return swallowed
+    }
+
+    private var kinds: [String] {
+        events.compactMap {
+            switch $0 {
+            case .pressed: "pressed"
+            case .released: "released"
+            case .modifierReleased: "modifier"
+            case .tick: nil
+            }
+        }
+    }
+
+    @Test func pressIsSwallowedAndReported() async throws {
+        try monitor.start()
+        defer { monitor.unregister() }
+        let before = ProcessInfo.processInfo.systemUptime
+        #expect(await send(keyEvent(m, true), keyEvent(m, true, isRepeat: true)) == [true, true])
+        #expect(kinds == ["pressed"])
+        guard case .pressed(let time)? = events.first else { return }
+        #expect(time >= before && time <= GetCurrentEventTime())
+        #expect(!monitor.areKeysUp || flags.isEmpty)
+        #expect(await send(keyEvent(m, false), keyEvent(m, true, []), keyEvent(m, false, [])) == [true, false, false])
+        #expect(kinds.prefix(2) == ["pressed", "released"])
+        #expect(monitor.watch.otherPresses?() == 1)
+    }
+
+    @Test func ownKeysPassAndDoNotCount() async throws {
+        try monitor.start()
+        defer { monitor.unregister() }
+        let own = keyEvent(m, true)
+        own.setIntegerValueField(.eventSourceUnixProcessID, value: Int64(getpid()))
+        #expect(await send(own) == [false])
+        #expect(events.isEmpty)
+        #expect(monitor.watch.otherPresses?() == 0)
+    }
+
+    @Test func missingAccessIsReportedAndNoticedLater() throws {
+        hasAccess = false
+        #expect(throws: HotkeyError.noAccess(.standard)) { try self.monitor.start() }
+        defer { monitor.unregister() }
+        monitor.checkAccess()
+        #expect(taps.isEmpty && changes.isEmpty)
+        hasAccess = true
+        monitor.checkAccess()
+        #expect(taps.count == 1 && changes == [nil])
+        hasAccess = false
+        monitor.checkAccess()
+        monitor.checkAccess()
+        #expect(changes == [nil, .noAccess(.standard)])
+        hasAccess = true
+        monitor.checkAccess()
+        #expect(taps.count == 2 && changes.last == .some(nil))
+    }
+
+    /// Nobody calls `checkAccess` here: the monitor looks by itself.
+    @Test func accessGivenLaterWorksWithoutARestart() async throws {
+        hasAccess = false
+        try? monitor.start()
+        defer { monitor.unregister() }
+        hasAccess = true
+        #expect(await eventually { !self.taps.isEmpty })
+        _ = await send(keyEvent(m, true))
+        #expect(kinds == ["pressed"])
+    }
+
+    @Test func tapThatCannotBeCreatedIsReported() {
+        canStart = false
+        #expect(throws: HotkeyError.failed(.standard, OSStatus(eventInternalErr))) { try self.monitor.start() }
+        monitor.unregister()
+    }
+
+    @Test func releaseMissedUnderSecureInputEndsThePress() async throws {
+        try monitor.start()
+        defer { monitor.unregister() }
+        flags = .maskSecondaryFn
+        physicalKeys = [m]
+        _ = await send(keyEvent(m, true))
+        #expect(await eventually { self.events.count > 2 })
+        #expect(kinds == ["pressed"])
+        isSecure = true
+        physicalKeys = []
+        #expect(await eventually { self.kinds == ["pressed", "released"] })
+    }
+
+    /// What was typed under secure input is hidden from the tap.
+    @Test func secureInputDuringADictationCountsAsTyping() async throws {
+        try monitor.start()
+        defer { monitor.unregister() }
+        monitor.needsTicks = { true }
+        _ = await send(keyEvent(m, true), keyEvent(m, false))
+        let watch = monitor.watch
+        #expect(watch.otherPresses?() == 0)
+        isSecure = true
+        #expect(await eventually { watch.otherPresses?() != 0 })
+        monitor.needsTicks = { false }
+    }
+
+    /// The tap swallowed the key, so the system may not know that it is down.
+    @Test func heldKeyNeedsNoHelpFromTheSystem() async throws {
+        try monitor.start()
+        defer { monitor.unregister() }
+        _ = await send(keyEvent(m, true))
+        #expect(await eventually { self.events.count > 5 })
+        #expect(kinds == ["pressed"])
+        _ = await send(keyEvent(m, false))
+        #expect(kinds.prefix(2) == ["pressed", "released"])
+    }
+
+    @Test func ticksGoOnWhileTheyAreNeeded() async throws {
+        try monitor.start()
+        defer { monitor.unregister() }
+        var isNeeded = true
+        monitor.needsTicks = { isNeeded }
+        _ = await send(keyEvent(m, true), keyEvent(m, false))
+        let count = events.count
+        #expect(await eventually { self.events.count > count + 5 })
+        isNeeded = false
+        try await Task.sleep(for: .milliseconds(100))
+        let last = events.count
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(events.count == last)
+    }
+
+    /// When a recording starts, the main thread is busy; a poll must not overtake the keys.
+    @Test func eventsThatWaitedComeBeforeALatePoll() async throws {
+        try monitor.start()
+        defer { monitor.unregister() }
+        _ = await send(keyEvent(m, true))
+        let now = GetCurrentEventTime()
+        events = []
+        monitor.poll(at: now + 5)
+        #expect(events.isEmpty)
+        monitor.poll(at: now + 5.03)
+        #expect(events == [.tick(at: now + 5.03)])
+    }
+
+    @Test func whileChoosingTheShortcutDoesNothing() async throws {
+        try monitor.start()
+        defer { monitor.unregister() }
+        var captured: [UInt32] = []
+        monitor.beginCapture { code, _ in captured.append(code) }
+        #expect(await send(keyEvent(m, true), keyEvent(m, false), keyEvent(40, true)) == [true, true, true])
+        #expect(captured == [m, 40] && events.isEmpty)
+        monitor.endCapture()
+        #expect(await send(keyEvent(40, false), keyEvent(m, true)) == [true, true])
+        #expect(kinds == ["pressed"])
+        #expect(taps.count == 1)
+    }
+
+    @Test func newShortcutReplacesTheOldOne() async throws {
+        try monitor.start()
+        defer { monitor.unregister() }
+        let new = KeyLayout.shortcut(code: 40, modifiers: [.fn, .control])
+        try monitor.use(new)
+        #expect(monitor.shortcut == new)
+        #expect(await send(keyEvent(m, true)) == [false])
+        #expect(await send(keyEvent(40, true, [.maskSecondaryFn, .maskControl])) == [true])
+        #expect(kinds == ["pressed"])
+    }
+
+    @Test func refusedShortcutLeavesTheOldOne() async throws {
+        try monitor.start()
+        defer { monitor.unregister() }
+        // Held by "another app" for a moment; an unusual one, so that nobody misses it.
+        let taken = Shortcut(character: nil, code: 90, modifiers: [.control, .option, .shift, .command])
+        var blocker: EventHotKeyRef?
+        let status = RegisterEventHotKey(
+            taken.code, taken.modifiers.carbon, EventHotKeyID(signature: 0x7465_7374, id: 2),
+            GetEventDispatcherTarget(), OptionBits(kEventHotKeyExclusive), &blocker
+        )
+        guard status == noErr, let blocker else { return }
+        defer { UnregisterEventHotKey(blocker) }
+        #expect(throws: HotkeyError.inUse(taken)) { try self.monitor.use(taken) }
+        #expect(monitor.shortcut == .standard)
+        _ = await send(keyEvent(m, true))
+        #expect(kinds == ["pressed"])
+    }
+}
+
+@MainActor
+@Suite struct KeyLayoutTests {
+    @Test func pressedKeyIsFoundAgain() {
+        for code in UInt32(0)..<128 {
+            let shortcut = KeyLayout.shortcut(code: code, modifiers: .fn)
+            #expect(KeyLayout.keyCode(of: shortcut) == code)
+        }
+        #expect(KeyLayout.shortcut(code: 49, modifiers: .fn).character == nil)
+        #expect(KeyLayout.shortcut(code: 96, modifiers: []).character == nil)
+        #expect(KeyLayout.shortcut(code: 83, modifiers: .fn).name() == "fn+Num 1")
     }
 }

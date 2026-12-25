@@ -62,6 +62,16 @@ final class AudioRecorderTests {
         #expect(recorder.stop() == [1, 2, 3])
     }
 
+    @Test func microphoneIsOffAtOnceWhenAsked() throws {
+        let recorder = makeRecorder()
+        try recorder.start()
+        captures[0].onSamples([1, 2])
+        let start = ContinuousClock.now
+        #expect(recorder.stop(atOnce: true) == [1, 2])
+        #expect(ContinuousClock.now - start < .milliseconds(100))
+        #expect(!captures[0].isRunning && !recorder.isRecording)
+    }
+
     /// 100 ms of audio in one buffer reach the globe one block after another.
     @Test func largeBuffersAreShownAtThePaceTheyWereSpoken() async throws {
         let recorder = makeRecorder()

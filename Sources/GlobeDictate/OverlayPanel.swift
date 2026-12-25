@@ -1,10 +1,10 @@
 import AppKit
 import GlobeDictateCore
 
-/// The floating globe. It never takes focus or clicks, and stays where it first appeared.
+/// The floating globe. It never takes focus or clicks. It appears at the bottom centre of the screen with the keyboard focus.
 final class OverlayPanel: NSPanel {
-    static let size = CGSize(width: 160, height: 160)
-    static let startupSize = CGSize(width: 320, height: 320)
+    static let size = CGSize(width: 128, height: 128)
+    static let startupSize = CGSize(width: 240, height: 240)
 
     private static let hiddenAlpha = 0.01
 
@@ -40,19 +40,11 @@ final class OverlayPanel: NSPanel {
 
     var mode: GlobeView.Mode { globe.mode }
 
-    /// Appears, or moves, next to the cursor and reacts to the voice.
-    func show(near cursor: CGPoint) {
-        guard let screen = Self.screen(at: cursor) else { return }
-        appear(.listening, in: OverlayPlacement.frame(
-            cursor: cursor, size: Self.size, visibleFrame: screen.visibleFrame
-        ))
-    }
+    /// Appears, or moves, to the bottom centre and reacts to the voice.
+    func showListening() { appear(.listening, size: Self.size) }
 
-    /// Plays the startup animation in the middle of the main screen.
-    func showCentered() {
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
-        appear(.startup, in: OverlayPlacement.centered(size: Self.startupSize, in: screen.visibleFrame))
-    }
+    /// Plays the startup animation at the bottom centre, the place it flies off from.
+    func showStartup() { appear(.startup, size: Self.startupSize) }
 
     /// Fades out, after the shake if there is one.
     func hide() {
@@ -69,7 +61,10 @@ final class OverlayPanel: NSPanel {
         }
     }
 
-    private func appear(_ mode: GlobeView.Mode, in frame: CGRect) {
+    private func appear(_ mode: GlobeView.Mode, size: CGSize) {
+        // Where the user is working: the screen of the window that has the keyboard focus.
+        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        let frame = OverlayPlacement.bottomCentre(size: size, in: screen.visibleFrame)
         generation += 1
         showCount += 1
         // An interrupted startup takes the panel off the screen, but its picture was just there.
@@ -148,22 +143,17 @@ final class OverlayPanel: NSPanel {
             if let self, showCount == current { step(self) }
         }
     }
-
-    private static func screen(at point: CGPoint) -> NSScreen? {
-        // Unlike CGRect.contains, this counts the topmost row of pixels as inside.
-        NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) } ?? NSScreen.main
-    }
 }
 
 extension OverlayPanel: OverlayPresenting {
-    func playStartup() { showCentered() }
+    func playStartup() { showStartup() }
 
     func finishStartup() {
         guard isShown, mode == .startup, let departure = globe.signalReady() else { return }
         after(departure - CACurrentMediaTime()) { [self] in depart(at: departure) }
     }
 
-    func show() { show(near: NSEvent.mouseLocation) }
+    func show() { showListening() }
 
     func think() {
         if isShown, mode == .listening { globe.mode = .thinking }

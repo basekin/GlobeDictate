@@ -120,6 +120,22 @@ private let atStart = InputSnapshot(keyDowns: 100, keyUps: 100, clicks: 5, hotke
     #expect(!now.showsUserInput(since: atStart))
 }
 
+/// Hands-free, the keys are up while the text is typed.
+@Test func pressThatFinishesHandsFreeIsNotTyping() {
+    let before = InputSnapshot(keyDowns: 100, keyUps: 100, clicks: 5, hotkeyPresses: 2, isHotkeyDown: false)
+    var now = before
+    now.keyDowns += 1
+    now.isHotkeyDown = true
+    #expect(!now.showsUserInput(since: before))
+    now.hotkeyPresses += 1
+    #expect(!now.showsUserInput(since: before))
+    now.keyUps += 1
+    now.isHotkeyDown = false
+    #expect(!now.showsUserInput(since: before))
+    now.keyUps += 1
+    #expect(now.showsUserInput(since: before))
+}
+
 @Test func anyOtherKeyOrClickIsUserInput() {
     var pressed = atStart
     pressed.keyDowns += 1
@@ -243,6 +259,7 @@ private let good = LiveConditions(
     }
     for change in [
         { $0.hasAccess = false }, { $0.isSecureInput = true }, { $0.isOwnAppActive = true }, { $0.isEarlierTextDone = false },
+        { $0.isUndecided = true },
     ] as [(inout LiveConditions) -> Void] {
         var conditions = good
         change(&conditions)

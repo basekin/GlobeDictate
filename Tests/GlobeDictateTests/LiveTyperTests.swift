@@ -675,7 +675,10 @@ private extension LiveTyper {
             attributes[kAXSelectedTextRangeAttribute] = .value(AXValueCreate(.cfRange, &range)!)
         }
 
-        lazy var system = TypingSystem(hotkeyCode: 46, hotkeyPresses: { 1 }, calls: .init(
+        /// Set if there is an event tap.
+        var otherPresses: Int?
+
+        lazy var system = TypingSystem(hotkey: .init(code: 46, presses: { 1 }, otherPresses: otherPresses.map { _ in { self.otherPresses! } }), calls: .init(
             frontApp: { 1 }, bundleIdentifier: { _ in self.identifier },
             hasAccess: { self.hasAccess }, isSecureInput: { self.isSecure }, systemFocus: { self.systemFocus },
             read: { _, attribute, parameter in
@@ -716,6 +719,24 @@ private extension LiveTyper {
         fake.keysDown = [46, 58, 59]  // ⌃⌥ are held as well
         #expect(!fake.system.input(before).showsUserInput(since: before))
         fake.keysDown = [46, 0]
+        #expect(fake.system.input(before).showsUserInput(since: before))
+    }
+
+    /// The tap swallows the shortcut's key; whatever the hardware counters make of that, pressing
+    /// it to finish a hands-free recording is not typing.
+    @Test func withATapOnlyItsCountTellsOtherKeys() {
+        fake.otherPresses = 3
+        let before = fake.system.input(nil)
+        let hardware = CGEventSourceStateID.hidSystemState.rawValue
+        for (downs, ups, keys) in [(0, 0, []), (1, 0, [46]), (1, 1, []), (30, 0, [46, 63]), (0, 1, [])] as [(UInt32, UInt32, Set<CGKeyCode>)] {
+            fake.counts[hardware] = [CGEventType.keyDown.rawValue: downs, CGEventType.keyUp.rawValue: ups]
+            fake.keysDown = keys
+            #expect(!fake.system.input(before).showsUserInput(since: before))
+        }
+        fake.otherPresses = 4
+        #expect(fake.system.input(before).showsUserInput(since: before))
+        fake.otherPresses = 3
+        fake.counts[hardware] = [CGEventType.leftMouseDown.rawValue: 1]
         #expect(fake.system.input(before).showsUserInput(since: before))
     }
 

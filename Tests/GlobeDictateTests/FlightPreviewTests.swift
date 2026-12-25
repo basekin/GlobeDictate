@@ -35,15 +35,18 @@ private func video(_ name: String) throws -> FileHandle {
 
 /// Writes the whole startup on a mock desktop of 1280 x 800 pt at 2x, 60 frames per second, with the
 /// model ready after 1 s: `flight.rgba` (2560 x 1600 px, salmon menu bar), and `flight-sheet.png`,
-/// the upper right part during the flight in steps of 1/30 s, on the salmon and on the green menu bar.
+/// the whole screen during the flight in steps of 1/30 s, on the salmon and on the green menu bar, and
+/// `startup-sheet.png`, the globe in its place before the flight in steps of 0.25 s.
 /// `GLOBE_PREVIEW_DIR=/some/folder swift test --filter writeFlight`
 @MainActor
 @Test(.enabled(if: previewFolder != nil))
 func writeFlight() throws {
     let folder = URL(filePath: try #require(previewFolder))
-    let salmon = try film(.salmon, to: video("flight.rgba"))
-    let green = try film(.green, to: nil)
-    let cell = CGSize(width: 480, height: 300), columns = 6
+    var startup: [CGImage] = []
+    let salmon = try film(.salmon, to: video("flight.rgba"), startup: &startup)
+    let green = try film(.green, to: nil, startup: &startup)
+    try save(sheet(stride(from: 0, to: startup.count, by: 6).map { Array(startup[$0..<min($0 + 6, startup.count)]) }), to: folder.appending(path: "startup-sheet.png"))
+    let cell = CGSize(width: 640, height: 400), columns = 5
     let half = (salmon.count + columns - 1) / columns
     let sheet = try draw(columns * Int(cell.width), 2 * half * Int(cell.height)) { context in
         for (index, frame) in (salmon + Array(repeating: nil, count: half * columns - salmon.count) + green).enumerated() {
@@ -59,7 +62,7 @@ func writeFlight() throws {
 
 /// Returns the frames of the flight for the sheet.
 @MainActor
-private func film(_ bar: MenuBarStyle, to file: FileHandle?) throws -> [CGImage?] {
+private func film(_ bar: MenuBarStyle, to file: FileHandle?, startup: inout [CGImage]) throws -> [CGImage?] {
     let renderer = try GlobeRenderer(mask: worldMask())
     let icon = RecordedIcon(MenuIconRenderer(mask: try worldMask()))
     let screen = CGRect(x: 0, y: 0, width: 1280, height: 800)
@@ -68,8 +71,7 @@ private func film(_ bar: MenuBarStyle, to file: FileHandle?) throws -> [CGImage?
         context.scaleBy(x: 2, y: 2)
         gap = try drawDesktop(bar, screen: screen, in: context)
     }
-    let place = OverlayPlacement.centered(
-        size: OverlayPanel.startupSize, in: CGRect(x: 0, y: 0, width: 1280, height: 770))
+    let place = OverlayPlacement.bottomCentre(size: OverlayPanel.startupSize, in: mockVisibleFrame)
     let site = CGPoint(x: gap, y: 785)
     let flight = StartupFlight(
         from: CGPoint(x: place.midX, y: place.midY), radius: CGFloat(GlobeRenderer.dustRadius) * place.width / 2,
@@ -94,7 +96,7 @@ private func film(_ bar: MenuBarStyle, to file: FileHandle?) throws -> [CGImage?
         if phase == .playing, time >= departure { phase = .flying; icon.animator.follow(phase) }
         if phase == .flying, time >= landing { phase = .arrived; icon.animator.follow(phase) }
 
-        let isSheetFrame = time > departure - 0.05 && time < landing + 0.4 && step % 2 == 0
+        let isSheetFrame = time > departure - 0.05 && time < landing + 0.4 && step % 4 == 0
         guard file != nil || isSheetFrame else { continue }
         let frame = try drawn(2560, 1600) { context in
             context.draw(desktop, in: CGRect(x: 0, y: 0, width: 2560, height: 1600))
@@ -117,10 +119,17 @@ private func film(_ bar: MenuBarStyle, to file: FileHandle?) throws -> [CGImage?
             }
         }
         try file?.write(contentsOf: frame.rgba())
-        if isSheetFrame { sheet.append(frame.makeImage()?.cropping(to: CGRect(x: 960, y: 0, width: 1600, height: 1000))) }
+        if isSheetFrame { sheet.append(frame.makeImage()) }
+        if file != nil, time < departure, step % 15 == 0 {
+            let panel = CGRect(x: place.minX * 2, y: (800 - place.maxY) * 2, width: place.width * 2, height: place.height * 2)
+            startup.append(try #require(frame.makeImage()?.cropping(to: panel)))
+        }
     }
     return sheet
 }
+
+/// Without the menu bar above and the Dock below.
+private let mockVisibleFrame = CGRect(x: 0, y: 70, width: 1280, height: 700)
 
 /// A wallpaper with a light and a dark window. Returns the place of the icon in the menu bar.
 private func drawDesktop(_ bar: MenuBarStyle, screen: CGRect, in context: CGContext) throws -> CGFloat {
@@ -141,6 +150,9 @@ private func drawDesktop(_ bar: MenuBarStyle, screen: CGRect, in context: CGCont
                 width: (window.width - 48) * (0.55 + 0.4 * abs(sin(Double(line) * 2.3))), height: 5))
         }
     }
+    context.setFillColor(gray: 0.85, alpha: 0.55)
+    context.addPath(CGPath(roundedRect: CGRect(x: 420, y: 8, width: 440, height: 58), cornerWidth: 16, cornerHeight: 16, transform: nil))
+    context.fillPath()
     let strip = CGRect(x: 0, y: screen.maxY - 30, width: screen.width, height: 30)
     bar.fill(strip, in: context)
     return bar.drawNeighbours(right: screen.maxX, middle: strip.midY, in: context)

@@ -28,7 +28,9 @@ Private, on-device dictation for the Mac, with a globe that moves with your voic
 
 ## Features
 
-- **Push to talk.** Hold <kbd>⌃</kbd><kbd>⌥</kbd><kbd>M</kbd>, speak, release.
+- **Push to talk.** Hold <kbd>fn</kbd><kbd>M</kbd>, speak, release.
+- **Hands-free.** Hold <kbd>fn</kbd> and press <kbd>M</kbd> twice, then speak with your hands free for up to 5 minutes.
+- **Your own shortcut.** Change it from the menu.
 - **Types while you speak.** Words appear letter by letter and are corrected as more is heard.
 - **Private.** Speech recognition runs on your Mac. Audio and text are never sent anywhere.
 - **Turkish and English.** The spoken language is detected automatically.
@@ -50,7 +52,15 @@ Private, on-device dictation for the Mac, with a globe that moves with your voic
 
 ## Use
 
-Hold <kbd>⌃</kbd><kbd>⌥</kbd><kbd>M</kbd>, wait for the globe, speak, and release. Wait for the globe to disappear before you press Return: the last words may still be corrected.
+| | |
+|---|---|
+| **Push to talk** | Hold <kbd>fn</kbd><kbd>M</kbd>, speak, release |
+| **Hands-free** | Hold <kbd>fn</kbd>, press <kbd>M</kbd> twice and speak. Press <kbd>fn</kbd><kbd>M</kbd> once more to finish |
+| **Change the shortcut** | **Shortcut…** in the menu |
+
+The globe appears at the bottom of the screen while it listens. Wait for it to disappear before you press Return: the last words may still be corrected.
+
+If a hands-free dictation ends on its own, for example because you lock the screen, the text waits on the clipboard instead of being pasted.
 
 | Where | How the text arrives |
 |---|---|
@@ -62,8 +72,9 @@ Turn live typing off with **Type while speaking** in the menu.
 
 ### Known limits
 
-- One recording lasts up to 120 seconds.
-- The shortcut cannot be changed yet.
+- One recording lasts up to 120 seconds with the keys held, and up to 5 minutes hands-free.
+- Shortcuts with <kbd>fn</kbd> do not work in password fields, and most keyboards not made by Apple do not send <kbd>fn</kbd> to the Mac. Choose another shortcut there.
+- If releasing <kbd>fn</kbd> opens the emoji picker or switches the input source, set **System Settings > Keyboard > Press 🌐 key to** to **Do Nothing**.
 - Do not dictate into single-key screens such as y/n prompts or Vim's normal mode. Letters act as commands there.
 - Mixing Turkish and English in one sentence may not work reliably.
 
@@ -71,14 +82,11 @@ Turn live typing off with **Type while speaking** in the menu.
 
 The app goes online only when you click **Download model**, and only for that download. Speech recognition then runs offline. Transcripts are never written to the log.
 
+To notice a shortcut with <kbd>fn</kbd>, the app sees key presses while it runs. It reacts only to its own shortcut and never stores or logs keys.
+
 ## Roadmap
 
-**Next: v0.0.4**
-
-- Animation refinements
-- User interface changes
-
-See the [changelog](CHANGELOG.md) for what has shipped. Ideas are welcome in the [issues](https://github.com/omerfarukbasekin/GlobeDictate/issues).
+The next version is being planned. See the [changelog](CHANGELOG.md) for what has shipped, and share your ideas in the [issues](https://github.com/omerfarukbasekin/GlobeDictate/issues).
 
 ## Build from source
 

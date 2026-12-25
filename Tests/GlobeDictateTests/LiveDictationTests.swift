@@ -205,8 +205,8 @@ final class LiveTypingTests {
         }
     }
 
-    private func end(with final: String) {
-        live.expectText(of: wav, for: live.recordingEnded())
+    private func end(with final: String, mayPaste: Bool = true) {
+        live.expectText(of: wav, for: live.recordingEnded(), mayPaste: mayPaste)
         live.textArrived(final, of: wav) { if !final.isEmpty { live.insert(final) } }
     }
 
@@ -290,6 +290,56 @@ final class LiveTypingTests {
         #expect(await eventually { self.problems == [LiveTyping.interrupted] })
         #expect(pasteboard.string(forType: .string) == "bir iki")
         #expect(text.value == "bir" && pasted.isEmpty)
+    }
+
+    /// It ended by itself, and the user may be in another app: whether live typing was off or never began.
+    @Test(arguments: [true, false])
+    func unattendedTextIsNotPasted(isGuessing: Bool) async throws {
+        inserter.onProblem = { self.problems.append($0) }
+        conditions.isTurnedOn = isGuessing
+        conditions.isSecureInput = true
+        live.recordingStarted()
+        if isGuessing { await speak("bir") }
+        end(with: "bir iki", mayPaste: false)
+        #expect(await eventually { self.problems == [Text.clipboardPaste()] })
+        #expect(pasteboard.string(forType: .string) == "bir iki")
+        #expect(pasted.isEmpty && text.value.isEmpty)
+        // It says nothing about the next one.
+        end(with: "üç")
+        #expect(await eventually { self.pasted == ["üç "] })
+    }
+
+    @Test func unattendedTextIsCompletedWhereItWasTyped() async {
+        live.recordingStarted()
+        await speak("bir iki")
+        #expect(await eventually { self.text.value == "bir iki" })
+        end(with: "Bir iki üç.", mayPaste: false)
+        #expect(await eventually { self.text.value == "Bir iki üç. " && !self.live.isActive })
+        #expect(pasteboard.string(forType: .string) == "eski")
+    }
+
+    @Test func emptyUnattendedTextLeavesTheClipboardAlone() async {
+        conditions.isSecureInput = true
+        live.recordingStarted()
+        await speak("bir")
+        end(with: "", mayPaste: false)
+        #expect(await eventually { !self.live.isActive })
+        #expect(pasteboard.string(forType: .string) == "eski")
+    }
+
+    /// The screen was locked: not one more letter, and the text on the clipboard.
+    @Test func haltedTextIsLeftOnTheClipboard() async {
+        inserter.onProblem = { self.problems.append($0) }
+        text.isHeld = true
+        live.recordingStarted()
+        await speak("merhaba")
+        #expect(await eventually { self.text.value == "me" })
+        live.halt()
+        end(with: "Merhaba.", mayPaste: false)
+        #expect(await eventually { self.problems == [LiveTyping.interrupted] })
+        text.releaseLetters()
+        #expect(text.value == "me" && pasted.isEmpty)
+        #expect(pasteboard.string(forType: .string) == "Merhaba.")
     }
 
     @Test func emptyFinalTextRemovesTheGuess() async {

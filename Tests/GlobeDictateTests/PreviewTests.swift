@@ -16,7 +16,7 @@ func writePreviews() throws {
     let menuIcon = MenuIconRenderer(mask: try worldMask())
     var rows: [[CGImage]] = []
 
-    func globe(_ name: String, _ scene: GlobeScene, points: Int = 160, scale: Int = 2) throws -> [CGImage] {
+    func globe(_ name: String, _ scene: GlobeScene, points: Int = Int(OverlayPanel.size.width), scale: Int = 2) throws -> [CGImage] {
         let globe = try RenderedGlobe(renderer, scene, points: points, scale: scale).image()
         return try [("white", 1.0), ("black", 0.0)].map { background, gray in
             let image = try draw(globe.width, globe.height) {
@@ -67,7 +67,7 @@ func writePreviews() throws {
 }
 
 /// Writes what the overlay shows for the test recordings, from the hotkey press on, as raw RGBA
-/// frames at 60 per second, black and white side by side (640 x 320 px, the real pixels at 2x), and
+/// frames at 60 per second, black and white side by side (512 x 256 px, the real pixels at 2x), and
 /// the matching sound as WAV: `listening-tr`, `listening-en`, and with the noise of a quiet room
 /// `listening-quiet` and `listening-very-quiet` (tr at -35 and -40 dBFS).
 /// `GLOBE_PREVIEW_DIR=/some/folder swift test --filter writeListeningFrames`
@@ -116,9 +116,9 @@ func writeListeningFrames() throws {
             scene.visibility = fade.value(at: time)
             scene.show(press.frame(at: time))
             let globe = try RenderedGlobe(renderer, scene).image()
-            try file.write(contentsOf: drawn(640, 320) { context in
+            try file.write(contentsOf: drawn(512, 256) { context in
                 for (column, gray) in [0.0, 1.0].enumerated() {
-                    let place = CGRect(x: 320 * column, y: 0, width: 320, height: 320)
+                    let place = CGRect(x: 256 * column, y: 0, width: 256, height: 256)
                     context.setFillColor(gray: gray, alpha: 1)
                     context.fill(place)
                     context.draw(globe, in: place)

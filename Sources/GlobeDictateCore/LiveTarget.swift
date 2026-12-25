@@ -93,10 +93,13 @@ public struct LiveConditions: Equatable, Sendable {
     public var isOwnAppActive: Bool
     /// The text of an earlier recording is completely in the app, and the clipboard given back.
     public var isEarlierTextDone: Bool
+    /// The recording may still turn out to be a short press, which must leave nothing behind.
+    public var isUndecided: Bool
 
     public init(
         isTurnedOn: Bool, isModelFree: Bool, hasAccess: Bool,
-        isSecureInput: Bool, isOwnAppActive: Bool, isEarlierTextDone: Bool
+        isSecureInput: Bool, isOwnAppActive: Bool, isEarlierTextDone: Bool,
+        isUndecided: Bool = false
     ) {
         self.isTurnedOn = isTurnedOn
         self.isModelFree = isModelFree
@@ -104,10 +107,13 @@ public struct LiveConditions: Equatable, Sendable {
         self.isSecureInput = isSecureInput
         self.isOwnAppActive = isOwnAppActive
         self.isEarlierTextDone = isEarlierTextDone
+        self.isUndecided = isUndecided
     }
 
     /// Checked when a recording starts. If not, its text is pasted at the end.
     public var allowGuessing: Bool { isTurnedOn && isModelFree }
     /// Checked before the first word.
-    public var allowTyping: Bool { hasAccess && !isSecureInput && !isOwnAppActive && isEarlierTextDone }
+    public var allowTyping: Bool {
+        hasAccess && !isSecureInput && !isOwnAppActive && isEarlierTextDone && !isUndecided
+    }
 }

@@ -11,7 +11,9 @@ final class TextInserter {
     struct System {
         var isTrusted: () -> Bool = { AXIsProcessTrusted() }
         var isOwnAppActive: () -> Bool = { MainActor.assumeIsolated { NSApplication.shared.isActive } }
-        var areHotkeyKeysUp: () -> Bool = TextInserter.areHotkeyKeysUp
+        /// The screen is locked or shows another user.
+        var isUserAway: () -> Bool = { false }
+        var areHotkeyKeysUp: () -> Bool = { true }
         var paste: () -> Bool = TextInserter.postCommandV
         var snapshot: (NSPasteboard) -> PasteboardSnapshot? = { PasteboardSnapshot(of: $0) }
         var write: (NSPasteboardItem, NSPasteboard) -> Bool = { $1.writeObjects([$0]) }
@@ -101,9 +103,9 @@ final class TextInserter {
             return
         }
         whenKeysAreUp(deadline: .now() + Self.maxKeyWait) { [self] in
-            // Our only window has no text field, so ⌘V would go nowhere.
-            if system.isOwnAppActive() {
-                Log.insert.notice("our own window has the focus")
+            // Our windows have no text field, so ⌘V would go nowhere.
+            if system.isOwnAppActive() || system.isUserAway() {
+                Log.insert.notice("our own window has the focus, or the user is away")
                 keepForLater(text, problem: Text.clipboardPaste())
             } else {
                 paste(text)
@@ -111,7 +113,7 @@ final class TextInserter {
         }
     }
 
-    /// Releasing M first leaves ⌃⌥ down, which would turn ⌘V into another shortcut.
+    /// Releasing the key first leaves its modifiers down, which would turn ⌘V into another shortcut.
     private func whenKeysAreUp(deadline: DispatchTime, _ action: @escaping () -> Void) {
         if system.areHotkeyKeysUp() || .now() >= deadline {
             action()
@@ -175,11 +177,6 @@ final class TextInserter {
     }
 
     // MARK: - System
-
-    private static func areHotkeyKeysUp() -> Bool {
-        PhysicalKeys.flags.isDisjoint(with: [.maskControl, .maskAlternate, .maskShift])
-            && !PhysicalKeys.isDown(KeyLayout.keyCode(for: "m") ?? UInt32(kVK_ANSI_M))
-    }
 
     private static func postCommandV() -> Bool {
         let key = CGKeyCode(KeyLayout.keyCode(for: "v") ?? UInt32(kVK_ANSI_V))

@@ -88,8 +88,8 @@ struct LocalizationLookupTests {
 
     @Test func eachLanguageIsLookedUpInItsFolder() throws {
         let bundle = try bundle(languages: ["en", "tr"])
-        #expect(Text.stateReady.render([], language: "en", bundle: bundle) == "Ready (hold ⌃⌥M and speak)")
-        #expect(Text.stateReady.render([], language: "tr", bundle: bundle) == "Hazır (⌃⌥M basılı tutup konuşun)")
+        #expect(Text.stateReady.render(["fn+M"], language: "en", bundle: bundle) == "Ready (hold fn+M and speak)")
+        #expect(Text.stateReady.render(["fn+M"], language: "tr", bundle: bundle) == "Hazır (fn+M basılı tutup konuşun)")
         #expect(Text.stateError.render(["x"], language: "tr", bundle: bundle) == "Hata: x")
         #expect(Text.problemServer.render([Int32(503)], language: "en", bundle: bundle).contains("503"))
         let named = try #require(Bundle(path: bundle.bundlePath + "/tr.lproj"))
@@ -101,7 +101,8 @@ struct LocalizationLookupTests {
         let bundle = try bundle(languages: ["en", "tr"])
         for language in ["en", "tr"] {
             for text in Text.allCases where text.english.contains("%d") {
-                let shown = text.render([Int32(-19_878)], language: language, bundle: bundle)
+                let arguments = placeholders(text.english).map { $0 == "%d" ? Int32(-19_878) : "x" as CVarArg }
+                let shown = text.render(arguments, language: language, bundle: bundle)
                 #expect(shown.contains("-19878"), "\(language): \(shown)")
             }
         }
@@ -233,6 +234,37 @@ struct LocalizationLayoutTests {
                     let window = NSApp.windows.first { $0.isVisible && $0.title == Text.permissionsTitle() }!
                     #expect(clipped(in: window).isEmpty, "\(language) granted \(granted): \(clipped(in: window))")
                     save(window, "permissions-\(granted ? "granted" : "missing")", language)
+                }
+            }
+        }
+    }
+
+    @Test func shortcutWindowFits() throws {
+        // The longest name there can be.
+        let long = Shortcut(character: nil, code: 49, modifiers: [.fn, .control, .option, .shift, .command])
+        for language in languages {
+            try inLanguage(language) {
+                for shortcut in [Shortcut.standard, long] {
+                    let window = ShortcutWindow(.init(
+                        shortcut: { shortcut }, use: { throw HotkeyError.failed($0, -9_878) },
+                        beginCapture: { _ in }, endCapture: {}
+                    ))
+                    window.show()
+                    defer { window.close() }
+                    let nsWindow = try #require(window.window)
+                    #expect(clipped(in: nsWindow).isEmpty, "\(language): \(clipped(in: nsWindow))")
+                    save(nsWindow, "shortcut-\(shortcut == long ? "long" : "standard")", language)
+                    window.toggleCapture()
+                    #expect(clipped(in: nsWindow).isEmpty, "\(language) choosing: \(clipped(in: nsWindow))")
+                    save(nsWindow, "shortcut-choosing", language)
+                    window.pressed(40, .shift)
+                    #expect(clipped(in: nsWindow).isEmpty, "\(language) not allowed: \(clipped(in: nsWindow))")
+                    window.pressed(49, [.shift, .command])
+                    #expect(clipped(in: nsWindow).isEmpty, "\(language) command: \(clipped(in: nsWindow))")
+                    for error in [HotkeyError.inUse(long), .failed(long, -9_878), .noAccess(long)] {
+                        window.hintLabel.stringValue = error.localizedDescription
+                        #expect(clipped(in: nsWindow).isEmpty, "\(language) \(error): \(clipped(in: nsWindow))")
+                    }
                 }
             }
         }

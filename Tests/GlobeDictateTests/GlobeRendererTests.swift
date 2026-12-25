@@ -19,7 +19,7 @@ struct RenderedGlobe {
     let height: Int
     let pixels: [SIMD4<UInt8>]
 
-    init(_ renderer: GlobeRenderer, _ scene: GlobeScene, points: Int = 160, tall: Int? = nil, scale: Int = 2) throws {
+    init(_ renderer: GlobeRenderer, _ scene: GlobeScene, points: Int = Int(OverlayPanel.size.width), tall: Int? = nil, scale: Int = 2) throws {
         let size = points * scale, height = (tall ?? points) * scale
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: GlobeRenderer.pixelFormat, width: size, height: height, mipmapped: false
@@ -245,7 +245,7 @@ func recordedSpeech(_ name: String) throws -> [Float] {
     }
 
     private let flight = StartupFlight(
-        from: CGPoint(x: 640, y: 385), radius: CGFloat(GlobeRenderer.dustRadius) * 160, to: CGPoint(x: 900, y: 785), radius: MenuIconRenderer.globeRadius,
+        from: CGPoint(x: 640, y: 385), radius: CGFloat(GlobeRenderer.dustRadius) * OverlayPanel.startupSize.width / 2, to: CGPoint(x: 900, y: 785), radius: MenuIconRenderer.globeRadius,
         landingSpin: MenuIconAnimator.spin)
 
     private func flying(at time: Double, scale: Int = 1) throws -> RenderedGlobe {
@@ -272,15 +272,16 @@ func recordedSpeech(_ name: String) throws -> [Float] {
         var scene = GlobeScene()
         scene.startup = timeline.frame(at: try #require(timeline.departure))
         scene.radius = GlobeRenderer.dustRadius
-        let resting = try RenderedGlobe(renderer, scene, points: 320, scale: 1)
+        let side = Int(OverlayPanel.startupSize.width)
+        let resting = try RenderedGlobe(renderer, scene, points: side, scale: 1)
         let flying = try flying(at: 0)
         // The panels have their pixels in different places: 640, 385 is the middle of both.
-        let left = 640 - Int(flight.bounds.integral.minX) - 160
-        let top = Int(flight.bounds.integral.maxY) - 385 - 160
+        let left = 640 - Int(flight.bounds.integral.minX) - side / 2
+        let top = Int(flight.bounds.integral.maxY) - 385 - side / 2
         var difference = 0, count = 0
-        for y in 70..<250 {
-            for x in 70..<250 {
-                let a = resting.pixels[y * 320 + x], b = flying.pixels[(y + top) * flying.size + x + left]
+        for y in 52..<188 {
+            for x in 52..<188 {
+                let a = resting.pixels[y * side + x], b = flying.pixels[(y + top) * flying.size + x + left]
                 difference += abs(Int(a.x) - Int(b.x)) + abs(Int(a.w) - Int(b.w))
                 count += 2
             }
@@ -316,7 +317,7 @@ func recordedSpeech(_ name: String) throws -> [Float] {
             let frame = timeline.frame(at: time)
             scene.startup = frame
             scene.radius = GlobeRenderer.dustRadius
-            let globe = try RenderedGlobe(renderer, scene, points: 320)
+            let globe = try RenderedGlobe(renderer, scene, points: Int(OverlayPanel.startupSize.width))
             #expect(globe.redPixels == 0)
             if time > 0.8, time < 1.6 {
                 // Between the circling balls there is nothing at all.
@@ -372,4 +373,19 @@ func recordedSpeech(_ name: String) throws -> [Float] {
         #expect(try #require(strong.max()) <= 5)
         #expect(Double(strong.reduce(0, +)) / Double(strong.count) < 3)
     }
+}
+
+/// `OverlayPlacement.bottomGap` is chosen with these margins: the resting globe is close to the
+/// Dock, and a loud voice does not push it into the Dock.
+@Test func globeKeepsAMarginAtTheBottomOfItsPanel() throws {
+    let renderer = try GlobeRenderer(mask: worldMask())
+    func margin(_ strength: Float) throws -> Double {
+        let globe = try RenderedGlobe(renderer, speaking(strength))
+        let lowest = (0..<globe.height).last { y in
+            (0..<globe.size).contains { globe.pixels[y * globe.size + $0].w > 25 }
+        }
+        return Double(globe.height - 1 - (lowest ?? 0)) / 2
+    }
+    #expect(try margin(0) < 16 && margin(1) >= 1)
+    #expect(OverlayPlacement.bottomGap + (try margin(1)) >= 3)
 }

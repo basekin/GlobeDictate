@@ -10,6 +10,7 @@ Please do not open a public issue. Use [private vulnerability reporting](https:/
 
 Globe Dictate records audio and types into other apps, so reports about the following are especially valuable:
 
-- recording without the shortcut being held
+- recording that you did not start, or that goes on after you ended it
+- key presses being stored, logged or withheld from other apps, apart from the shortcut itself
 - text typed into the wrong app or field
 - audio or text leaving the Mac or remaining on disk

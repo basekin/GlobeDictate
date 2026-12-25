@@ -24,6 +24,9 @@ final class LiveTyping {
     private var current: LiveDictation?
     /// Recordings that are over and wait for their final text.
     private var waiting: [URL: LiveDictation] = [:]
+    /// Recordings whose text must not be pasted.
+    private var clipboardOnly: Set<URL> = []
+    private var isNextClipboardOnly = false
     /// The one that the next `insert` belongs to.
     private var next: LiveDictation?
     /// Oldest first.
@@ -37,6 +40,11 @@ final class LiveTyping {
 
     /// Keys may be sent at any moment.
     var isActive: Bool { current != nil || !waiting.isEmpty || !finishing.isEmpty }
+
+    /// The same, but not in the first moment of a recording, which is too short for a guess.
+    func isActive(_ sinceStart: TimeInterval) -> Bool {
+        !waiting.isEmpty || !finishing.isEmpty || current != nil && sinceStart > 0.3
+    }
 
     func recordingStarted() {
         guard conditions?.allowGuessing == true, let audio = surroundings.audio() else { return }
@@ -55,32 +63,46 @@ final class LiveTyping {
         return current
     }
 
-    func expectText(of recording: URL, for live: LiveDictation?) {
+    /// `mayPaste`: otherwise a text that was not typed along with the speech is left on the clipboard.
+    func expectText(of recording: URL, for live: LiveDictation?, mayPaste: Bool = true) {
         waiting[recording] = live
+        if !mayPaste { clipboardOnly.insert(recording) }
+    }
+
+    /// Not one more key for the recordings so far; their texts are left on the clipboard unless they
+    /// are complete.
+    func halt() {
+        current?.halt()
+        waiting.values.forEach { $0.halt() }
+        finishing.forEach { $0.live.halt() }
     }
 
     /// No text will come.
     func forget(_ recording: URL) {
         waiting[recording] = nil
+        clipboardOnly.remove(recording)
     }
 
     /// The final text of a recording is known; `insert` follows, unless it is empty.
     func textArrived(_ text: String, of recording: URL, insert: () -> Void) {
         next = waiting.removeValue(forKey: recording)
+        isNextClipboardOnly = clipboardOnly.remove(recording) != nil
         insert()
         // Words that were typed on a guess are taken back.
         if text.isEmpty, next != nil { self.insert("") }
         next = nil
+        isNextClipboardOnly = false
     }
 
     /// Completes the text that was typed so far, or pastes it if there is none.
     func insert(_ text: String) {
+        let mayPaste = !isNextClipboardOnly
         guard let live = next else {
             // An earlier text may still be on its way into the app.
             if finishing.isEmpty {
-                inserter.insert(text)
+                deliver(text, mayPaste: mayPaste)
             } else {
-                LiveTyper.afterCurrentWork { [inserter] in inserter.insert(text) }
+                LiveTyper.afterCurrentWork { [self] in deliver(text, mayPaste: mayPaste) }
             }
             return
         }
@@ -91,11 +113,19 @@ final class LiveTyping {
             finishing.remove(at: index)
             switch result {
             case .completed: break
-            case .neverStarted: inserter.insert(text)
+            case .neverStarted: deliver(text, mayPaste: mayPaste)
             // Without a text there is nothing to rescue, and the clipboard is the user's.
             case .interrupted: if !text.isEmpty { inserter.leaveOnClipboard(text, problem: Self.interrupted) }
             }
             if finishing.isEmpty { runAfterTyping() }
+        }
+    }
+
+    private func deliver(_ text: String, mayPaste: Bool) {
+        if mayPaste {
+            inserter.insert(text)
+        } else if !text.isEmpty {
+            inserter.leaveOnClipboard(text, problem: Text.clipboardPaste())
         }
     }
 
@@ -121,6 +151,7 @@ final class LiveTyping {
         // Their letters may still be on the way, although the final text is not known yet.
         waiting.values.forEach { $0.halt() }
         waiting = [:]
+        clipboardOnly = []
         finishing = []
         if !texts.isEmpty { inserter.leaveNow(texts.joined(separator: " ")) }
     }

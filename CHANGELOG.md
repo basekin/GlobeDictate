@@ -1,9 +1,12 @@
 # Changelog
 
-## Upcoming: v0.0.4
+## v0.0.4 (2026-12-25)
 
-- Animation refinements
-- User interface changes
+- **New shortcut.** The default is now fn+M instead of ⌃⌥M, and you can choose your own in the menu under **Shortcut…**.
+- **Hands-free mode.** Hold fn and press M twice, then speak for up to 5 minutes without holding anything. Press fn+M once more to finish.
+- **The globe has a fixed place.** It appears at the bottom of the screen instead of next to the pointer, and is a little smaller.
+- **Startup animation.** It is smaller too, and flies to the menu bar from the bottom of the screen.
+- **Safer endings.** Locking the screen, switching users or putting the Mac to sleep ends a dictation. Its text waits on the clipboard instead of being pasted.
 
 ## v0.0.3 (2026-12-25)
 

@@ -38,9 +38,23 @@ private func holdMain(milliseconds: Double) { Thread.sleep(forTimeInterval: mill
         #expect(globe.layer?.isOpaque == false && !panel.isOpaque)
         // With displays of different scales the new scale arrives a moment later.
         #expect(await eventually {
-            let side = 160 * panel.backingScaleFactor
+            let side = OverlayPanel.size.width * panel.backingScaleFactor
             return globe.drawableSize == CGSize(width: side, height: side)
         })
+        panel.orderOut(nil)
+    }
+
+    @Test func appearsAtTheBottomCentreOfTheFocusedScreen() throws {
+        let screen = try #require(NSScreen.main ?? NSScreen.screens.first)
+        let visible = screen.visibleFrame
+        panel.show()
+        #expect(panel.frame == OverlayPlacement.bottomCentre(size: OverlayPanel.size, in: visible))
+        #expect(panel.frame.midX == visible.midX && panel.frame.minY == visible.minY + OverlayPlacement.bottomGap)
+        panel.playStartup()
+        #expect(panel.frame == OverlayPlacement.bottomCentre(size: OverlayPanel.startupSize, in: visible))
+        // The mouse does not matter.
+        panel.show()
+        #expect(panel.frame == OverlayPlacement.bottomCentre(size: OverlayPanel.size, in: visible))
         panel.orderOut(nil)
     }
 

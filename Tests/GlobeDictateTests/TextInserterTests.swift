@@ -14,6 +14,7 @@ final class TextInserterTests {
     private var canPaste = true
     private var canWrite = true
     private var isOwnAppActive = false
+    private var isUserAway = false
     private var canRead = true
 
     deinit {
@@ -24,6 +25,7 @@ final class TextInserterTests {
         TextInserter(pasteboard: pasteboard, system: .init(
             isTrusted: { self.isTrusted },
             isOwnAppActive: { self.isOwnAppActive },
+            isUserAway: { self.isUserAway },
             areHotkeyKeysUp: { self.areKeysUp },
             paste: {
                 self.pasted.append(self.pasteboard.string(forType: .string))
@@ -135,6 +137,20 @@ final class TextInserterTests {
         #expect(pasted.isEmpty)
         #expect(problems == Array(repeating: Text.clipboardPaste(), count: 2))
         #expect(pasteboard.string(forType: .string) == "bir iki")
+    }
+
+    /// Also for a text that was waiting for the keys when the screen was locked.
+    @Test func nothingIsPastedAtTheLockScreen() async {
+        areKeysUp = false
+        let inserter = makeInserter()
+        var problems: [String] = []
+        inserter.onProblem = { problems.append($0) }
+        inserter.insert("bir")
+        isUserAway = true
+        areKeysUp = true
+        #expect(await eventually { problems == [Text.clipboardPaste()] })
+        #expect(pasted.isEmpty)
+        #expect(pasteboard.string(forType: .string) == "bir")
     }
 
     /// After live typing was interrupted. The hotkey may still be held, and nothing is pasted.

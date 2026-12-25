@@ -9,7 +9,11 @@ final class PermissionsWindow: NSObject, NSWindowDelegate {
 
     var isVisible: Bool { window?.isVisible == true }
 
+    /// The name of the shortcut, for the explanation.
+    var shortcut = Shortcut.standard.name()
+
     private let isGranted: (Permission) -> Bool
+    private let intro = NSTextField(wrappingLabelWithString: "")
     private var window: NSWindow?
     private var rows: [PermissionRow] = []
     private var timer: Timer?
@@ -22,7 +26,9 @@ final class PermissionsWindow: NSObject, NSWindowDelegate {
     }
 
     func show() {
+        intro.stringValue = Text.permissionsIntro(shortcut)
         if window == nil { window = makeWindow() }
+        if let window, let content = window.contentView { window.setContentSize(content.fittingSize) }
         refresh()
         if timer == nil {
             // macOS does not announce a change, so look while the window is open.
@@ -66,7 +72,6 @@ final class PermissionsWindow: NSObject, NSWindowDelegate {
                 explanation: Text.permissionsAccessibilityWhy()
             ),
         ]
-        let intro = NSTextField(wrappingLabelWithString: Text.permissionsIntro())
         let stack = NSStackView(views: [intro] + rows.map(\.view))
         stack.orientation = .vertical
         stack.alignment = .leading

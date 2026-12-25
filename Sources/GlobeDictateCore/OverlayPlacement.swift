@@ -2,22 +2,17 @@ import CoreGraphics
 
 /// Overlay frames in AppKit screen coordinates (y grows upwards).
 public enum OverlayPlacement {
-    /// Below and to the right of the cursor, moved as needed to stay inside `visibleFrame`.
-    public static func frame(
-        cursor: CGPoint, size: CGSize, visibleFrame: CGRect, offset: CGFloat = 24
-    ) -> CGRect {
-        let x = min(cursor.x + offset, visibleFrame.maxX - size.width)
-        let y = min(cursor.y - offset - size.height, visibleFrame.maxY - size.height)
-        return CGRect(
-            origin: CGPoint(x: max(x, visibleFrame.minX), y: max(y, visibleFrame.minY)),
-            size: size
-        )
-    }
+    /// Space between the lower edge of the visible frame and the panel. The globe leaves a margin
+    /// inside its panel, so this brings the globe itself close to the Dock without touching it: at rest the globe is about
+    /// 15 pt above the Dock, and swollen by a very loud voice 4 pt.
+    public static let bottomGap: CGFloat = 2
 
-    public static func centered(size: CGSize, in visibleFrame: CGRect) -> CGRect {
+    /// Horizontally in the middle of `visibleFrame`, just above its lower edge, which is the top of
+    /// the Dock or, with the Dock hidden or at the side, the bottom of the screen.
+    public static func bottomCentre(size: CGSize, in visibleFrame: CGRect) -> CGRect {
         CGRect(
             x: visibleFrame.midX - size.width / 2,
-            y: visibleFrame.midY - size.height / 2,
+            y: visibleFrame.minY + bottomGap,
             width: size.width,
             height: size.height
         )

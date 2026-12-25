@@ -7,6 +7,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     struct Status: Equatable {
         var state: AppState = .loading
         var isRecording = false
+        /// The recording goes on without the keys.
+        var isHandsFree = false
+        var shortcut = Shortcut.standard.name()
+        /// Why the shortcut does nothing.
+        var shortcutProblem: String?
         /// The model has to be downloaded before anything else can happen.
         var isModelMissing = false
         /// The model could not be loaded, and the app can check and repair its files.
@@ -18,21 +23,26 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     /// The menu is about to open; `status` may still be changed.
     var onOpen: () -> Void = {}
     var onSelectModel: (WhisperModel) -> Void = { _ in }
+    var onFinishDictation: () -> Void = {}
+    var onChooseShortcut: () -> Void = {}
     var onToggleLiveTyping: () -> Void = {}
     var onToggleLaunchAtLogin: () -> Void = {}
     var onCheckPermissions: () -> Void = {}
     var onRestart: () -> Void = {}
     /// To download a missing model or repair a damaged one.
     var onDownloadModel: () -> Void = {}
+    /// Opens a page in the browser. The app itself does not go online.
+    var openPage: (URL) -> Void = { NSWorkspace.shared.open($0) }
 
     var status = Status() {
         didSet { if status != oldValue { statusChanged() } }
     }
 
     private static let maxTitleLength = 90
+    static let supportPage = URL(string: "https://ko-fi.com/basekin")!
 
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    private let menu = NSMenu()
+    let menu = NSMenu()
     private var isOpen = false
 
     private var watcher: IconWatcher?
@@ -111,11 +121,14 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
 
     private var stateText: String {
-        if status.isRecording { return Text.stateListening() }
+        if status.isRecording {
+            return status.isHandsFree ? Text.stateHandsFree(status.shortcut) : Text.stateListening()
+        }
         if status.isModelMissing { return Text.stateModelMissing() }
         return switch status.state {
         case .loading: Text.stateLoading()
-        case .ready: Text.stateReady()
+        // Without the shortcut it is not ready.
+        case .ready: status.shortcutProblem ?? Text.stateReady(status.shortcut)
         case .listening: Text.stateListening()
         case .transcribing: Text.stateTranscribing()
         case .error(let reason): Text.stateError(reason)
@@ -126,11 +139,18 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     private func rebuild() {
         menu.removeAllItems()
-        for text in [stateText] + status.problems { menu.addItem(label(text)) }
+        let state = stateText
+        let problems = [status.shortcutProblem].compactMap { $0 }.filter { $0 != state } + status.problems
+        for text in [state] + problems { menu.addItem(label(text)) }
+        // Where the shortcut does not arrive, as in a password field, this is the way out.
+        if status.isRecording, status.isHandsFree {
+            menu.addItem(command(Text.menuFinishDictation(), #selector(finishDictation)))
+        }
         if case .error = status.state { menu.addItem(command(Text.menuRestart(), #selector(restart))) }
         if status.isModelMissing { menu.addItem(command(Text.menuDownloadModel(), #selector(downloadModel))) }
         if status.isModelRepairable { menu.addItem(command(Text.menuRepairModel(), #selector(downloadModel))) }
         menu.addItem(.separator())
+        menu.addItem(command(Text.menuShortcut(), #selector(chooseShortcut)))
         menu.addItem(modelItem())
         let live = command(Text.menuLiveTyping(), #selector(toggleLiveTyping))
         live.state = LiveTypingSetting.isOn ? .on : .off
@@ -139,6 +159,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         login.state = LaunchAtLogin.isEnabled ? .on : .off
         menu.addItem(login)
         menu.addItem(command(Text.menuCheckPermissions(), #selector(checkPermissions)))
+        menu.addItem(.separator())
+        let support = command(Text.menuSupport(), #selector(openSupportPage))
+        support.toolTip = Text.menuSupportWhy()
+        menu.addItem(support)
         menu.addItem(.separator())
         if let version = Bundle.main.object(forInfoDictionaryKey: "GlobeDictateFullVersion") as? String {
             menu.addItem(label("Globe Dictate \(version)"))
@@ -186,10 +210,13 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         onSelectModel(model)
     }
 
+    @objc private func finishDictation() { onFinishDictation() }
+    @objc private func chooseShortcut() { onChooseShortcut() }
     @objc private func toggleLiveTyping() { onToggleLiveTyping() }
     @objc private func toggleLaunchAtLogin() { onToggleLaunchAtLogin() }
     @objc private func checkPermissions() { onCheckPermissions() }
     @objc private func restart() { onRestart() }
     @objc private func downloadModel() { onDownloadModel() }
+    @objc private func openSupportPage() { openPage(Self.supportPage) }
     @objc private func quit() { NSApp.terminate(nil) }
 }
