@@ -101,6 +101,14 @@ Without an Apple Development certificate the build is signed ad hoc, and macOS a
 | `Sources/GlobeDictateCore` | Logic without system dependencies |
 | `sidecar` | A local Python process that runs Whisper large-v3-turbo with [MLX](https://github.com/ml-explore/mlx) |
 
+## Support the project
+
+Globe Dictate is free, with no ads, no account and no tracking. It is built by one person in spare time.
+
+If it saves you some typing, **[buy me a coffee for $5](https://ko-fi.com/basekin)** ☕. Your support goes toward an Apple Developer membership ($99 a year), which would remove the security warning at first launch and let updates keep their permissions.
+
+Not able to donate? A ⭐ on this repository or telling a friend helps too.
+
 ## Contributing
 
 Bug reports and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md), and please follow the [Code of Conduct](CODE_OF_CONDUCT.md). Report security problems privately, as described in [SECURITY.md](SECURITY.md).
