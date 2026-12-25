@@ -4,7 +4,7 @@ Thank you for helping to improve Globe Dictate.
 
 ## Reporting a problem
 
-Open an [issue](https://github.com/omerfarukbasekin/GlobeDictate/issues/new/choose) with your macOS version, Mac model, app version (shown in the menu) and the steps to reproduce it. Do not include private dictated text.
+Open an [issue](https://github.com/basekin/GlobeDictate/issues/new/choose) with your macOS version, Mac model, app version (shown in the menu) and the steps to reproduce it. Do not include private dictated text.
 
 ## Making a change
 
