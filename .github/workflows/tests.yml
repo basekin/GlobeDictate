@@ -1,9 +1,18 @@
 name: Tests
 
+# Not for changes to the web page, the documents and the pictures.
 on:
   push:
     branches: [main]
+    paths-ignore: ["docs/**", "assets/**", "**.md", ".github/ISSUE_TEMPLATE/**", ".github/FUNDING.yml"]
   pull_request:
+    paths-ignore: ["docs/**", "assets/**", "**.md", ".github/ISSUE_TEMPLATE/**", ".github/FUNDING.yml"]
+  workflow_dispatch:
+
+# A newer push replaces the run of an older one.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
