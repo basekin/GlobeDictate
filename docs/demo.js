@@ -81,6 +81,14 @@ export function createDemo(dialog, createGlobe) {
     chips.append(chip);
   });
   find('#demo-close').addEventListener('click', () => dialog.close());
+  // A click on the blurred page around the window closes it.
+  let pressedOutside = false;
+  const outside = (e) => {
+    const r = dialog.getBoundingClientRect();
+    return e.target === dialog && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom);
+  };
+  dialog.addEventListener('pointerdown', (e) => { pressedOutside = outside(e); });
+  dialog.addEventListener('click', (e) => { if (pressedOutside && outside(e)) dialog.close(); });
   dialog.addEventListener('close', () => { run++; speaking = false; });
   function showPaused(value) {
     paused = value;

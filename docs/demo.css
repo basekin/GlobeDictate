@@ -9,19 +9,24 @@
   --theirs: #ffffff;
   --hi: #1faa53;
   --chatbg: #efeae2;
-  width: 100%;
-  height: 100dvh;
+  /* A window in front of the page, whose edges stay in sight around it. */
+  width: min(1180px, 100vw - 2 * clamp(14px, 5vw, 80px));
+  height: min(860px, 100dvh - 2 * clamp(20px, 6dvh, 64px));
   max-width: none;
   max-height: none;
-  margin: 0;
-  border: 0;
-  border-radius: 0;
-  padding: 14px clamp(10px, 3vw, 40px);
+  margin: auto;
+  border: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
+  border-radius: 22px;
+  padding: 14px clamp(10px, 2.5vw, 32px);
+  overflow: hidden;
+  box-shadow: 0 30px 80px rgb(0 0 0 / 0.45);
   color: var(--text);
   background: var(--desk);
   transition: background-color 600ms;
 }
-#film[open] { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+#film[open] { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; animation: open-up 260ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+#film::backdrop { background: rgb(14 12 28 / 0.35); backdrop-filter: blur(7px); }
+@keyframes open-up { from { opacity: 0; transform: scale(0.95); } }
 :root[data-theme="dark"] #film { --desk: #0c3327; --win: #111b21; --panel: #202c33; --text: #e9edef; --dim: #8696a0; --mine: #005c4b; --theirs: #202c33; --hi: #25d366; --chatbg: #0b141a; }
 
 #film[data-scene="x"] { --desk: #dbe6ee; --win: #ffffff; --panel: #f2f5f7; --text: #0f1419; --dim: #536471; --hi: #0f1419; }
@@ -41,11 +46,14 @@
 #demo-pause .icon-play, #demo-pause.paused .icon-pause { display: none; }
 #demo-pause.paused .icon-play { display: inline; }
 #demo-pause, #demo-close { display: grid; place-items: center; width: 2.1rem; height: 2.1rem; padding: 0; }
+/* A light red, so closing stands apart from the chips beside it. */
+#demo-close { color: #7a1d14; background: #f6b9b2; }
+#demo-close:hover { background: #f09c93; }
 
-.screen { --w: min(1040px, 100%, (100dvh - 150px) * 1.6); position: relative; width: var(--w); aspect-ratio: 16 / 10; flex: none; container-type: size; overflow: hidden; border: 7px solid #15141a; border-radius: 16px; background: color-mix(in srgb, var(--desk) 82%, var(--hi)); box-shadow: 0 18px 50px rgb(0 0 0 / 0.3); }
+.screen { --w: min(1040px, 100%, (min(860px, 100dvh - 2 * clamp(20px, 6dvh, 64px)) - 110px) * 1.6); position: relative; width: var(--w); aspect-ratio: 16 / 10; flex: none; container-type: size; overflow: hidden; border: 7px solid #15141a; border-radius: 16px; background: color-mix(in srgb, var(--desk) 82%, var(--hi)); box-shadow: 0 18px 50px rgb(0 0 0 / 0.3); }
 .screen::after { content: ""; position: absolute; top: 0; left: 50%; width: 11%; height: 2.6%; transform: translateX(-50%); border-radius: 0 0 8px 8px; background: #15141a; z-index: 3; }
 .mac { display: contents; }
-#film > .daynight { position: absolute; top: 18px; right: clamp(20px, 4vw, 64px); }
+#film > .daynight { position: absolute; top: 14px; right: 18px; }
 
 .film-keys { position: absolute; left: 4%; bottom: 1.3em; display: flex; gap: 0.5em; }
 .film-key { display: grid; place-items: center; width: 3.4em; height: 3em; border-radius: 0.55em; color: #151311; background: #fbfbfd; box-shadow: 0 0.35em 0 #8d8c96, 0 0.5em 0.8em rgb(0 0 0 / 0.25); font-weight: 700; transition: transform 70ms, box-shadow 70ms, background-color 70ms; }
@@ -204,7 +212,7 @@
 
 @media (max-width: 700px) {
   #film > .daynight { position: relative; top: auto; right: auto; flex: none; align-self: flex-end; }
-  .screen { --w: 100%; aspect-ratio: 3 / 4.2; max-height: calc(100dvh - 220px); }
+  .screen { --w: 100%; aspect-ratio: auto; flex: 1; min-height: 0; }
   .screen > .inside { font-size: 3.2cqw; }
   .menus { visibility: hidden; }
   .window { inset: 2.9em 2% 8.2em; }
@@ -213,4 +221,4 @@
   .app { grid-template-columns: minmax(0, 1fr); }
   .app > :not(.main) { display: none; }
 }
-@media (prefers-reduced-motion: reduce) { .app, .thread > * { animation: none; } }
+@media (prefers-reduced-motion: reduce) { #film[open], .app, .thread > * { animation: none; } }

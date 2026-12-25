@@ -58,7 +58,19 @@ $('language').addEventListener('click', () => {
 });
 
 const keys = { fn: talk.querySelector('.fn'), m: talk.querySelector('.m') };
-const hold = (key, down) => keys[key].classList.toggle('down', down);
+const hold = (key, down) => {
+  const cap = keys[key];
+  // During the show each press also sends out a ring, so two quick ones can be counted,
+  // and the same key goes down in the headline, where a first visitor is looking.
+  if (show.running && down && !cap.classList.contains('down')) {
+    const ring = document.createElement('i');
+    ring.className = 'ring';
+    ring.addEventListener('animationend', () => ring.remove());
+    cap.append(ring);
+  }
+  cap.classList.toggle('down', down);
+  document.querySelectorAll('h1 kbd')[key === 'fn' ? 0 : 1]?.classList.toggle('down', down && show.running);
+};
 const holdBoth = (down) => { hold('fn', down); hold('m', down); };
 
 // ---- one dictation ------------------------------------------------------
@@ -132,7 +144,7 @@ function finish(s) {
 // ---- push to talk and hands-free ----------------------------------------
 
 function press() {
-  endShow();
+  takeOver();
   holdBoth(true);
   // The browser may still be closing the last one; a double press must not wait for it.
   if (session?.stopped) {
@@ -188,65 +200,84 @@ function leave() {
 addEventListener('blur', leave);
 document.addEventListener('visibilitychange', () => { if (document.hidden) leave(); });
 
-// ---- showing how the keys work, until the visitor takes over ------------
+// ---- showing how the keys work, now and then, until the visitor tries -----
 
 const show = { running: false, speaking: false };
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const busy = () => session || document.hidden || document.querySelector('dialog[open]');
+let tried = false;
+let rest;
+
+// Not for people who asked for less motion, nor once the visitor has tried it.
+function showAfter(ms) {
+  clearTimeout(rest);
+  if (still || tried) return;
+  rest = setTimeout(() => (busy() ? showAfter(8000) : playShow()), ms);
+}
 
 function endShow() {
   if (!show.running) return;
   show.running = show.speaking = false;
   holdBoth(false);
+  root.classList.remove('showing');
   status.setAttribute('aria-live', 'polite');
   say('idle');
+  showAfter(45000);
 }
 
+// The visitor's turn: the show stops and does not come back.
+function takeOver() {
+  tried = true;
+  clearTimeout(rest);
+  endShow();
+}
+
+// Once through: push to talk, then hands-free.
 async function playShow() {
-  // Each step waits, then tells whether the visitor has not taken over.
-  const after = (ms) => new Promise((done) => setTimeout(() => done(show.running), ms));
+  // Each step waits, then tells whether this show is still on.
+  const mine = (show.turn = (show.turn || 0) + 1);
+  const after = (ms) => new Promise((done) => setTimeout(() => done(show.running && show.turn === mine), ms));
   const tap = async () => {
     hold('m', true);
-    if (!(await after(170))) return false;
+    if (!(await after(220))) return false;
     hold('m', false);
-    return after(170);
+    return after(220);
   };
   show.running = true;
+  root.classList.add('showing');
   status.setAttribute('aria-live', 'off');
-  for (;;) {
-    say('showPush');
-    if (!(await after(700))) return;
-    hold('fn', true);
-    if (!(await after(200))) return;
-    hold('m', true);
-    show.speaking = true;
-    if (!(await after(2600))) return;
-    holdBoth(false);
-    show.speaking = false;
-    if (!(await after(1400))) return;
 
-    say('showHandsFree');
-    if (!(await after(700))) return;
-    hold('fn', true);
-    if (!(await after(350)) || !(await tap()) || !(await tap())) return;
-    hold('fn', false);
-    show.speaking = true;
-    say('showTalking');
-    if (!(await after(2800))) return;
-    say('showFinish');
-    holdBoth(true);
-    if (!(await after(250))) return;
-    holdBoth(false);
-    show.speaking = false;
-    if (!(await after(2000))) return;
-  }
+  say('showPush');
+  if (!(await after(900))) return;
+  hold('fn', true);
+  if (!(await after(300))) return;
+  hold('m', true);
+  show.speaking = true;
+  if (!(await after(2600))) return;
+  holdBoth(false);
+  show.speaking = false;
+  if (!(await after(1400))) return;
+
+  say('showHandsFree');
+  if (!(await after(900))) return;
+  hold('fn', true);
+  if (!(await after(450)) || !(await tap()) || !(await tap())) return;
+  hold('fn', false);
+  show.speaking = true;
+  say('showTalking');
+  if (!(await after(2800))) return;
+  say('showFinish');
+  holdBoth(true);
+  if (!(await after(300))) return;
+  holdBoth(false);
+  show.speaking = false;
+  if (!(await after(1800))) return;
+  endShow();
 }
 
-$('text').addEventListener('focus', endShow);
-// After the globe has formed; not for people who asked for less motion.
-let touched = false;
-for (const type of ['pointerdown', 'keydown']) addEventListener(type, () => { touched = true; }, { once: true });
-if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-  setTimeout(() => { if (!touched && !session) playShow(); }, 4200);
-}
+$('text').addEventListener('focus', takeOver);
+// The first time, after the globe has formed.
+showAfter(4200);
 
 showLanguage(root.lang);
 say('idle');
