@@ -21,4 +21,4 @@ You may say truthfully that your project is "based on Globe Dictate" and link to
 
 A fork that you use only to prepare a contribution to this repository can keep the name and artwork.
 
-For any other use, [open an issue](https://github.com/omerfarukbasekin/GlobeDictate/issues/new/choose) and ask first.
+For any other use, [open an issue](https://github.com/basekin/GlobeDictate/issues/new/choose) and ask first.

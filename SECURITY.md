@@ -2,11 +2,11 @@
 
 ## Supported versions
 
-Only the [latest release](https://github.com/omerfarukbasekin/GlobeDictate/releases/latest) receives fixes.
+Only the [latest release](https://github.com/basekin/GlobeDictate/releases/latest) receives fixes.
 
 ## Reporting a vulnerability
 
-Please do not open a public issue. Use [private vulnerability reporting](https://github.com/omerfarukbasekin/GlobeDictate/security/advisories/new) and include the app version, your macOS version, the steps to reproduce the problem and its impact.
+Please do not open a public issue. Use [private vulnerability reporting](https://github.com/basekin/GlobeDictate/security/advisories/new) and include the app version, your macOS version, the steps to reproduce the problem and its impact.
 
 Globe Dictate records audio and types into other apps, so reports about the following are especially valuable:
 
