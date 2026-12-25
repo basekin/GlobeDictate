@@ -1,6 +1,6 @@
 // The total number of app downloads, next to the download button. Loaded on its
 // own, so nothing else on the page waits for GitHub.
-const MIN_DOWNLOADS = 100;
+const MIN_DOWNLOADS = 1; // never "0 downloads"
 const RELEASES = 'https://api.github.com/repos/basekin/GlobeDictate/releases?per_page=100';
 const CACHE = 'downloads';
 const HOUR = 60 * 60 * 1000;
