@@ -9,6 +9,8 @@ Private, on-device dictation for the Mac, with a globe that moves with your voic
 
 [**Download for Mac**](https://github.com/omerfarukbasekin/GlobeDictate/releases/latest) · [Release notes](CHANGELOG.md) · [Report a bug](https://github.com/omerfarukbasekin/GlobeDictate/issues/new/choose)
 
+[![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/basekin)
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/listening-dark.gif">
   <img src="assets/listening-light.gif" width="300" alt="The dotted globe forms and swells in red where the voice is loud">
