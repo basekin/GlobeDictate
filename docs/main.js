@@ -304,7 +304,7 @@ function strengths(now) {
 
 function fallback() {
   const image = new Image();
-  image.src = 'https://raw.githubusercontent.com/omerfarukbasekin/GlobeDictate/main/assets/listening-light.gif';
+  image.src = 'https://raw.githubusercontent.com/basekin/GlobeDictate/main/assets/listening-light.gif';
   image.alt = 'The dotted globe swells in red where the voice is loud';
   image.style.cssText = 'position:absolute;inset:0;margin:auto;max-width:100%;max-height:100%';
   $('globe').replaceWith(image);
