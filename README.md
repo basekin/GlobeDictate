@@ -7,7 +7,7 @@
 **Hold a key, speak, and your words are typed at the cursor.**<br>
 Private, on-device dictation for the Mac, with a globe that moves with your voice.
 
-[**Download for Mac**](https://github.com/basekin/GlobeDictate/releases/latest) · [Release notes](CHANGELOG.md) · [Report a bug](https://github.com/basekin/GlobeDictate/issues/new/choose)
+[**Download for Mac**](https://github.com/basekin/GlobeDictate/releases/latest) · [Website](https://basekin.github.io/GlobeDictate/) · [Release notes](CHANGELOG.md) · [Report a bug](https://github.com/basekin/GlobeDictate/issues/new/choose)
 
 [![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/basekin)
 
