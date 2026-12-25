@@ -90,6 +90,8 @@ kbd {
   cursor: pointer;
 }
 .link { font: inherit; background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; color: inherit; }
+/* Its width is kept from the start, so that nothing moves when the number arrives. */
+.downloads { min-width: 8.5rem; min-height: 1.3rem; font-size: 0.85rem; line-height: 1.3rem; color: var(--soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .requirements { font-size: 0.85rem; color: var(--soft); margin-top: 10px; }
 dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 18px; margin-top: 4vh; font-size: 0.95rem; }
 dt { font-weight: 700; }
@@ -261,7 +263,7 @@ dialog form { margin-top: 18px; }
   .stage { flex: none; height: min(80vw, 46vh); }
   h1 { font-size: clamp(2.2rem, 11vw, 3.4rem); }
   header { flex-wrap: wrap; gap: 8px 10px; white-space: nowrap; }
-  nav { gap: 12px; font-size: 0.85rem; }
+  nav { flex-wrap: wrap; gap: 6px 12px; font-size: 0.85rem; }
   .brand { font-size: 0.95rem; }
 }
 @media (max-width: 860px), (max-height: 599px) {
