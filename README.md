@@ -7,7 +7,7 @@
 **Hold a key, speak, and your words are typed at the cursor.**<br>
 Private, on-device dictation for the Mac, with a globe that moves with your voice.
 
-[**Download for Mac**](https://github.com/omerfarukbasekin/GlobeDictate/releases/latest) · [Release notes](CHANGELOG.md) · [Report a bug](https://github.com/omerfarukbasekin/GlobeDictate/issues/new/choose)
+[**Download for Mac**](https://github.com/basekin/GlobeDictate/releases/latest) · [Release notes](CHANGELOG.md) · [Report a bug](https://github.com/basekin/GlobeDictate/issues/new/choose)
 
 [![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/basekin)
 
@@ -21,10 +21,10 @@ Private, on-device dictation for the Mac, with a globe that moves with your voic
 | Category | Badges |
 |---|---|
 | License | [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue)](LICENSE.md) |
-| Release | [![Latest release](https://img.shields.io/github/v/release/omerfarukbasekin/GlobeDictate)](https://github.com/omerfarukbasekin/GlobeDictate/releases/latest) [![Downloads](https://img.shields.io/github/downloads/omerfarukbasekin/GlobeDictate/total)](https://github.com/omerfarukbasekin/GlobeDictate/releases) |
+| Release | [![Latest release](https://img.shields.io/github/v/release/basekin/GlobeDictate)](https://github.com/basekin/GlobeDictate/releases/latest) [![Downloads](https://img.shields.io/github/downloads/basekin/GlobeDictate/total)](https://github.com/basekin/GlobeDictate/releases) |
 | Platform | ![macOS 14 or later](https://img.shields.io/badge/macOS-14%2B-black?logo=apple) ![Apple silicon](https://img.shields.io/badge/Apple%20silicon-M1%2B-black) |
 | Built with | ![Swift 6.1](https://img.shields.io/badge/Swift-6.1-F05138?logo=swift&logoColor=white) ![Python 3.13](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white) |
-| Build | [![Tests](https://github.com/omerfarukbasekin/GlobeDictate/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/omerfarukbasekin/GlobeDictate/actions/workflows/tests.yml) |
+| Build | [![Tests](https://github.com/basekin/GlobeDictate/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/basekin/GlobeDictate/actions/workflows/tests.yml) |
 
 ## Features
 
@@ -41,7 +41,7 @@ Private, on-device dictation for the Mac, with a globe that moves with your voic
 
 **Requirements:** a Mac with Apple silicon (M1 or later), macOS 14 or later, about 2.5 GB of free disk space. Globe Dictate uses about 2.8 GB of memory while running. Intel Macs are not supported.
 
-1. Download `GlobeDictate-<version>-mac-arm64.dmg` from the [latest release](https://github.com/omerfarukbasekin/GlobeDictate/releases/latest), open it and drag **GlobeDictate** to **Applications**.
+1. Download `GlobeDictate-<version>-mac-arm64.dmg` from the [latest release](https://github.com/basekin/GlobeDictate/releases/latest), open it and drag **GlobeDictate** to **Applications**.
 2. Open it from Applications. The app is not notarized by Apple yet, so macOS blocks the first launch. Allow it once:
    - **macOS 15 or later:** click **Done** in the warning. Go to **System Settings > Privacy & Security**, scroll to **Security**, click **Open Anyway** and confirm.
    - **macOS 14:** Control-click the app, choose **Open**, then **Open** again.
@@ -86,14 +86,14 @@ To notice a shortcut with <kbd>fn</kbd>, the app sees key presses while it runs.
 
 ## Roadmap
 
-The next version is being planned. See the [changelog](CHANGELOG.md) for what has shipped, and share your ideas in the [issues](https://github.com/omerfarukbasekin/GlobeDictate/issues).
+The next version is being planned. See the [changelog](CHANGELOG.md) for what has shipped, and share your ideas in the [issues](https://github.com/basekin/GlobeDictate/issues).
 
 ## Build from source
 
 You need the Command Line Tools (`xcode-select --install`; Xcode is not required) and Python 3.13 from [python.org](https://www.python.org/downloads/).
 
 ```sh
-git clone https://github.com/omerfarukbasekin/GlobeDictate.git
+git clone https://github.com/basekin/GlobeDictate.git
 cd GlobeDictate
 scripts/install_sidecar.sh   # Python environment for speech recognition
 scripts/build_app.sh         # builds, signs and installs ~/Applications/GlobeDictate.app
