@@ -37,13 +37,14 @@ final class AudioRecorderTests {
     /// False if the poster had to wait for the main thread.
     private func postChanges(_ count: Int) -> Bool {
         let done = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async {
+        // A thread of its own: on a busy machine the shared ones may all be taken.
+        Thread.detachNewThread {
             for _ in 0..<count {
                 NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: nil)
             }
             done.signal()
         }
-        return done.wait(timeout: .now() + 2) == .success
+        return done.wait(timeout: .now() + 10) == .success
     }
 
     @Test func burstOfChangesWhileRecordingSwitchesOnceAndKeepsTheAudio() async throws {
