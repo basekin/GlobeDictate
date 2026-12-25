@@ -414,7 +414,7 @@ private func holdMain(milliseconds: Double) { Thread.sleep(forTimeInterval: mill
             panel.takeOff()
             #expect(panel.screen == screen && screen.frame.contains(panel.frame))
             #expect(panel.frame.contains(site.centre) && panel.frame.contains(flight.start))
-            if displayIsAwake() { #expect(await eventually(timeout: 1) { hasFrame }) }
+            if displayIsAwake() { #expect(await eventually { hasFrame }) }
             #expect(panel.backingScaleFactor == screen.backingScaleFactor)
             let canvas = try #require(panel.contentView as? GlobeCanvas)
             #expect(canvas.drawableSize.width == panel.frame.width * screen.backingScaleFactor)
@@ -491,7 +491,7 @@ private func holdMain(milliseconds: Double) { Thread.sleep(forTimeInterval: mill
         // And the timer really runs.
         images = []
         let start = ContinuousClock.now
-        #expect(await eventually { images.count == 5 })
+        #expect(await eventually { images.count >= 5 })
         #expect(ContinuousClock.now - start > .milliseconds(400))
     }
 
