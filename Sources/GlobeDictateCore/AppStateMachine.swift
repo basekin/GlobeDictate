@@ -72,7 +72,7 @@ public struct AppStateMachine: Sendable {
             guard isRecording else { return [] }
             isRecording = false
             if state == .listening { state = .ready }
-            return needsOverlay ? [] : [.hideOverlay]
+            return isWorking ? [] : [.hideOverlay]
 
         case (.transcribing, .transcriptionSucceeded(let text)):
             return (text.isEmpty ? [] : [.insert(text)]) + finishTranscription()
@@ -99,20 +99,21 @@ public struct AppStateMachine: Sendable {
         }
     }
 
-    private var needsOverlay: Bool {
+    /// There is speech that has not become text yet.
+    public var isWorking: Bool {
         isRecording || !pending.isEmpty || state == .transcribing
     }
 
     /// Drops an in-flight transcription; queued and active recordings carry over.
     private mutating func restart() -> [AppEffect] {
-        let hadOverlay = needsOverlay
+        let wasWorking = isWorking
         state = .loading
-        return [.restartSidecar] + (hadOverlay && !needsOverlay ? [.hideOverlay] : [])
+        return [.restartSidecar] + (wasWorking && !isWorking ? [.hideOverlay] : [])
     }
 
     private mutating func finishTranscription() -> [AppEffect] {
         let next = startNextWork()
-        return needsOverlay ? next : next + [.hideOverlay]
+        return isWorking ? next : next + [.hideOverlay]
     }
 
     /// The model is free: hand over the oldest pending recording, or follow the user's current activity.

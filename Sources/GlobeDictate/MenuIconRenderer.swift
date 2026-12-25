@@ -11,6 +11,8 @@ struct MenuIconLook {
     var startup: StartupFrame?
     var size: Float = 1
     var opacity: CGFloat = 1
+    /// A small dot in the corner: there is something new in the menu.
+    var hasDot = false
 }
 
 /// Draws the globe for the menu bar as a template image: only its opacity counts, and macOS gives it
@@ -32,6 +34,10 @@ final class MenuIconRenderer {
     private static let rimOpacity: CGFloat = 0.65
     /// How far the voice raises the globe, in globe radii; more would not fit into the icon.
     private static let voiceHeight: Float = 0.16
+    /// From the centre of the icon, and the gap that sets the dot apart from the globe.
+    private static let dotCentre = SIMD2<Float>(6, 6)
+    private static let dotRadius: Float = 2.2
+    private static let dotGap: Float = 1.2
 
     private struct Dot {
         let base: SIMD3<Float>
@@ -71,6 +77,7 @@ final class MenuIconRenderer {
         context.beginTransparencyLayer(auxiliaryInfo: nil)
         draw(look, in: context)
         context.endTransparencyLayer()
+        if look.hasDot { drawDot(in: context) }
         guard let image = context.makeImage() else { return nil }
         let bitmap = NSBitmapImageRep(cgImage: image)
         bitmap.size = NSSize(width: Self.size, height: Self.size)
@@ -124,6 +131,15 @@ final class MenuIconRenderer {
         context.addLines(between: corners)
         context.closePath()
         context.strokePath()
+    }
+
+    private func drawDot(in context: CGContext) {
+        context.setAlpha(1)
+        context.setBlendMode(.clear)
+        context.fillEllipse(in: Self.circle(Self.dotCentre, Self.dotRadius + Self.dotGap))
+        context.setBlendMode(.normal)
+        context.setFillColor(gray: 0, alpha: 1)
+        context.fillEllipse(in: Self.circle(Self.dotCentre, Self.dotRadius))
     }
 
     private static func circle(_ centre: SIMD2<Float>, _ radius: Float) -> CGRect {

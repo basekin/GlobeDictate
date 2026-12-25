@@ -26,7 +26,7 @@
 "permissions.grant" = "İzin ver…";
 "model.cancel" = "İptal";
 "model.first.heading" = "Bir kez konuşma modeli indirilmeli";
-"model.first.body" = "Globe Dictate, konuşmanızı bu Mac'te çalışan Whisper large-v3-turbo modeliyle yazıya döker. Model %@ yer tutar ve huggingface.co adresinden indirilir.\n\nİnternet yalnızca bu indirme için kullanılır. Sesiniz ve yazdıklarınız bu Mac'ten çıkmaz.";
+"model.first.body" = "Globe Dictate, konuşmanızı bu Mac'te çalışan Whisper large-v3-turbo modeliyle yazıya döker. Model %@ yer tutar ve huggingface.co adresinden indirilir.\n\nİnternet yalnızca bu indirme ve yeni sürüm denetimi için kullanılır. Sesiniz ve yazdıklarınız bu Mac'ten çıkmaz.";
 "model.repair.heading" = "Konuşma modeli açılamadı";
 "model.repair.body" = "Model dosyaları denetlenir; bozuk ya da eksik olanlar huggingface.co adresinden yeniden indirilir (en çok %@). Sağlam dosyalar için internet kullanılmaz.\n\nBozuk dosyalar silinmez, adlarının sonuna \"damaged\" eklenerek yanda bırakılır.";
 "model.partial" = "%@ indirildi; kaldığı yerden devam eder.";
@@ -86,3 +86,10 @@
 "shortcut.notAllowed" = "%@ tek başına yazmayı engeller. fn, ⌃ ya da ⌥ ekleyin.";
 "menu.finishDictation" = "Dikteyi bitir";
 "shortcut.isCommand" = "%@ başka uygulamalardaki bir komutu engeller. fn, ⌃ ya da ⌥ ekleyin.";
+"menu.updateAvailable" = "Güncelleme var: %@…";
+"menu.checkForUpdates" = "Güncellemeleri denetle…";
+"menu.checkAutomatically" = "Güncellemeleri otomatik denetle";
+"update.checking" = "Güncellemeler denetleniyor…";
+"update.waiting" = "Güncelleme, dikte ya da indirme bitince başlayacak";
+"update.failed.title" = "Uygulamanın bu kopyası kendini güncelleyemiyor";
+"update.failed.body" = "Yeni sürümü github.com/basekin/GlobeDictate/releases adresinden indirip bunun yerine koyun.";

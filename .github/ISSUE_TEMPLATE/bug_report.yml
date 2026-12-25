@@ -19,7 +19,7 @@ body:
     id: version
     attributes:
       label: Globe Dictate version
-      placeholder: "0.0.4"
+      placeholder: "0.0.5"
     validations:
       required: true
   - type: input

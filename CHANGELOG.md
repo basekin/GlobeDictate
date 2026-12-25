@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.0.5 (2026-12-25)
+
+- **Updates from inside the app.** When there is a new version, a small dot appears on the menu bar icon and the menu offers the update. Nothing is downloaded or installed until you click.
+- **Your dictation comes first.** An update restarts the app only after your dictation has been typed.
+- **Permissions are meant to stay.** From this version on, every release carries the same signature, so macOS can recognize an update as the same app.
+- **You decide.** Look for updates whenever you like, or switch the daily check off in the menu.
+
 ## v0.0.4 (2026-12-25)
 
 - **New shortcut.** The default is now fn+M instead of ⌃⌥M, and you can choose your own in the menu under **Shortcut…**.

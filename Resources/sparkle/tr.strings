@@ -1,0 +1,20 @@
+/* Turkish for texts that Sparkle 2.11.1 has only in English. Added to the framework by assemble_app.sh. */
+"%1$@ can’t be updated if it’s running from the location it was downloaded to." = "%1$@, indirildiği yerden çalışırken güncellenemez.";
+"Quit %1$@, move it into your Applications folder, relaunch it from there and try again." = "%1$@ uygulamasından çıkın, onu Uygulamalar klasörüne taşıyın, oradan açın ve yeniden deneyin.";
+"%1$@ %2$@ is available but your macOS version is too old to install it. At least macOS %3$@ is required." = "%1$@ %2$@ çıktı, ancak macOS sürümünüz onun için eski. En az macOS %3$@ gerekir.";
+"Your macOS version is too old" = "macOS sürümünüz eski";
+"Learn More…" = "Daha Fazla Bilgi…";
+"An error occurred while connecting to the installer. Please try again later." = "Yükleyiciye bağlanılamadı. Lütfen daha sonra yeniden deneyin.";
+"An error occurred while launching the installer. Please try again later." = "Yükleyici başlatılamadı. Lütfen daha sonra yeniden deneyin.";
+"An error occurred while starting the installer. Please try again later." = "Yükleyici başlatılamadı. Lütfen daha sonra yeniden deneyin.";
+"An error occurred while running the updater. Please try again later." = "Güncelleyici çalışırken bir hata oluştu. Lütfen daha sonra yeniden deneyin.";
+"Failed to resume installing update." = "Güncellemenin kurulumu sürdürülemedi.";
+"The installation failed due to not having permission to write the new update." = "Yeni sürümü yazma izni olmadığı için kurulum başarısız oldu.";
+"You may need to allow modifications from %1$@ in System Settings under Privacy & Security and App Management to install future updates." = "Sonraki güncellemeleri kurabilmek için Sistem Ayarları > Gizlilik ve Güvenlik > Uygulama Yönetimi'nde %1$@ uygulamasına izin vermeniz gerekebilir.";
+"The update is improperly signed and could not be validated. Please try again later or contact the app developer." = "Güncellemenin imzası geçersiz, doğrulanamadı. Lütfen daha sonra yeniden deneyin ya da geliştiriciye yazın.";
+"The update feed is improperly signed and could not be validated. Please try again later or contact the app developer." = "Güncelleme bilgisinin imzası geçersiz, doğrulanamadı. Lütfen daha sonra yeniden deneyin ya da geliştiriciye yazın.";
+"Unable to Check For Updates" = "Güncellemeler Denetlenemiyor";
+"The updater failed to start. Please verify you have the latest version of %@ and contact the app developer if the issue still persists. Check the Console logs for more information." = "Güncelleyici başlatılamadı. %@ uygulamasının son sürümünü kullandığınızdan emin olun; sorun sürerse geliştiriciye yazın. Konsol'da daha fazla bilgi bulunur.";
+"Update Installed" = "Güncelleme Kuruldu";
+"%@ is now updated!" = "%@ güncellendi!";
+"%@ is now updated to version %@!" = "%1$@, %2$@ sürümüne güncellendi!";

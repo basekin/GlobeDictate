@@ -26,7 +26,7 @@
 "permissions.grant" = "Allow…";
 "model.cancel" = "Cancel";
 "model.first.heading" = "The speech model has to be downloaded once";
-"model.first.body" = "Globe Dictate turns your speech into text with the Whisper large-v3-turbo model, which runs on this Mac. The model takes up %@ and is downloaded from huggingface.co.\n\nThe internet is used only for this download. Your voice and your text never leave this Mac.";
+"model.first.body" = "Globe Dictate turns your speech into text with the Whisper large-v3-turbo model, which runs on this Mac. The model takes up %@ and is downloaded from huggingface.co.\n\nThe internet is used only for this download and to look for new versions. Your voice and your text never leave this Mac.";
 "model.repair.heading" = "The speech model could not be opened";
 "model.repair.body" = "The model files are checked; damaged or missing ones are downloaded again from huggingface.co (at most %@). Intact files are not downloaded again.\n\nDamaged files are not deleted: \"damaged\" is added to their names and they stay beside the new ones.";
 "model.partial" = "%@ downloaded; it continues where it left off.";
@@ -86,3 +86,10 @@
 "shortcut.notAllowed" = "%@ alone would get in the way of typing. Add fn, ⌃ or ⌥.";
 "menu.finishDictation" = "Finish dictation";
 "shortcut.isCommand" = "%@ would block a command in other apps. Add fn, ⌃ or ⌥.";
+"menu.updateAvailable" = "Update available: %@…";
+"menu.checkForUpdates" = "Check for updates…";
+"menu.checkAutomatically" = "Check for updates automatically";
+"update.checking" = "Checking for updates…";
+"update.waiting" = "The update waits for the dictation or download to end";
+"update.failed.title" = "This copy of the app cannot update itself";
+"update.failed.body" = "Download the newest version from github.com/basekin/GlobeDictate/releases and put it in the place of this one.";

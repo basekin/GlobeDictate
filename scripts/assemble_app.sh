@@ -1,5 +1,5 @@
 #!/bin/bash
-# Compiles the app and assembles an unsigned bundle. Used by build_app.sh and package_release.sh.
+# Compiles the app and assembles a bundle that still has to be signed (sign_app.sh). Used by build_app.sh and package_release.sh.
 # usage: assemble_app.sh <path of the .app to create, inside dist/> <bundle id> [<version>]
 # Without a version, the one in the file VERSION is used.
 set -euo pipefail
@@ -34,6 +34,18 @@ for language in en tr; do
     mkdir -p "$APP/Contents/Resources/$language.lproj"
     cp "$REPO/Resources/$language.lproj/"*.strings "$APP/Contents/Resources/$language.lproj/"
 done
+# Sparkle, without what only a developer or a sandboxed app needs, and in the app's two languages.
+# The binary needs it in every build, even where the Info.plist names no feed.
+SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
+mkdir -p "$APP/Contents/Frameworks"
+rsync -a --exclude XPCServices --exclude Headers --exclude PrivateHeaders --exclude Modules \
+    --include Base.lproj --include tr.lproj --exclude '*.lproj' "$BIN/Sparkle.framework" "$APP/Contents/Frameworks/"
+TURKISH="$SPARKLE/Versions/B/Resources/tr.lproj/Sparkle.strings"
+plutil -convert xml1 "$TURKISH"
+plutil -convert xml1 -o "$APP/Contents/more.strings" "$REPO/Resources/sparkle/tr.strings"
+/usr/libexec/PlistBuddy -c "Merge $APP/Contents/more.strings" "$TURKISH" >/dev/null
+rm "$APP/Contents/more.strings"
+install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS/GlobeDictate" 2>/dev/null
 cp "$REPO"/sidecar/*.py "$APP/Contents/Resources/sidecar/"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

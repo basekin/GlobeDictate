@@ -31,11 +31,19 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     var onRestart: () -> Void = {}
     /// To download a missing model or repair a damaged one.
     var onDownloadModel: () -> Void = {}
-    /// Opens a page in the browser. The app itself does not go online.
+    /// Opens a page in the browser.
     var openPage: (URL) -> Void = { NSWorkspace.shared.open($0) }
 
     var status = Status() {
         didSet { if status != oldValue { statusChanged() } }
+    }
+
+    /// nil if this build cannot be updated; the menu then says nothing about updates.
+    var updater: AppUpdater? {
+        didSet {
+            updater?.onChange = { [weak self] in self?.statusChanged() }
+            statusChanged()
+        }
     }
 
     private static let maxTitleLength = 90
@@ -116,8 +124,13 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     private func statusChanged() {
         icon?.update(state: status.state, isRecording: status.isRecording)
-        item.button?.toolTip = "Globe Dictate: \(stateText)"
+        icon?.hasDot = updater?.availableVersion != nil
+        item.button?.toolTip = (["Globe Dictate: \(stateText)"] + [updateText].compactMap { $0 }).joined(separator: "\n")
         if isOpen { rebuild() }
+    }
+
+    private var updateText: String? {
+        updater?.notice ?? updater?.availableVersion.map { Text.menuUpdateAvailable($0) }
     }
 
     private var stateText: String {
@@ -139,6 +152,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     private func rebuild() {
         menu.removeAllItems()
+        if let updateText {
+            // While it waits there is nothing to click.
+            menu.addItem(updater?.notice == nil ? command(updateText, #selector(checkForUpdates)) : label(updateText))
+            menu.addItem(.separator())
+        }
         let state = stateText
         let problems = [status.shortcutProblem].compactMap { $0 }.filter { $0 != state } + status.problems
         for text in [state] + problems { menu.addItem(label(text)) }
@@ -166,6 +184,12 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
         if let version = Bundle.main.object(forInfoDictionaryKey: "GlobeDictateFullVersion") as? String {
             menu.addItem(label("Globe Dictate \(version)"))
+        }
+        if let updater {
+            menu.addItem(command(Text.menuCheckForUpdates(), #selector(checkForUpdates)))
+            let automatic = command(Text.menuCheckAutomatically(), #selector(toggleAutomaticChecks))
+            automatic.state = updater.checksAutomatically ? .on : .off
+            menu.addItem(automatic)
         }
         menu.addItem(command(Text.menuQuit(), #selector(quit)))
     }
@@ -218,5 +242,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     @objc private func restart() { onRestart() }
     @objc private func downloadModel() { onDownloadModel() }
     @objc private func openSupportPage() { openPage(Self.supportPage) }
+    @objc private func checkForUpdates() { updater?.check() }
+    @objc private func toggleAutomaticChecks() { updater?.checksAutomatically.toggle() }
     @objc private func quit() { NSApp.terminate(nil) }
 }

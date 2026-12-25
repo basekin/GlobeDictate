@@ -33,7 +33,7 @@ The Python tests need the environment made by `scripts/install_sidecar.sh` and t
 scripts/package_release.sh
 ```
 
-This writes the disk image to `dist/release` and prints its SHA-256. The version comes from the file `VERSION`. Downloads are pinned by hash, and the script stops if the bundle contains your user name, home folder or e-mail address.
+This writes the disk image and the update feed to `dist/release` and prints the SHA-256. It needs the maintainer's signing certificate and update key, so it works only for the maintainer. To try your own changes, use `scripts/build_app.sh`. The version comes from the file `VERSION`. Downloads are pinned by hash, and the script stops if the bundle contains your user name, home folder or e-mail address.
 
 To check a packaged app, use its self-test instead of opening it. A second copy with the same identity breaks the Accessibility permission of the installed app:
 

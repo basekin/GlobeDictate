@@ -7,7 +7,7 @@
 **Hold a key, speak, and your words are typed at the cursor.**<br>
 Private, on-device dictation for the Mac, with a globe that moves with your voice.
 
-[**Download for Mac**](https://github.com/basekin/GlobeDictate/releases/latest) · [Release notes](CHANGELOG.md) · [Report a bug](https://github.com/basekin/GlobeDictate/issues/new/choose)
+[**Download for Mac**](https://github.com/basekin/GlobeDictate/releases/latest) · [Website](https://basekin.github.io/GlobeDictate/) · [Release notes](CHANGELOG.md) · [Report a bug](https://github.com/basekin/GlobeDictate/issues/new/choose)
 
 [![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/basekin)
 
@@ -31,6 +31,7 @@ Private, on-device dictation for the Mac, with a globe that moves with your voic
 - **Push to talk.** Hold <kbd>fn</kbd><kbd>M</kbd>, speak, release.
 - **Hands-free.** Hold <kbd>fn</kbd> and press <kbd>M</kbd> twice, then speak with your hands free for up to 5 minutes.
 - **Your own shortcut.** Change it from the menu.
+- **Updates in one click.** The menu tells you when there is a new version.
 - **Types while you speak.** Words appear letter by letter and are corrected as more is heard.
 - **Private.** Speech recognition runs on your Mac. Audio and text are never sent anywhere.
 - **Turkish and English.** The spoken language is detected automatically.
@@ -48,7 +49,9 @@ Private, on-device dictation for the Mac, with a globe that moves with your voic
 3. Click **Download model** (1.61 GB, once, from Hugging Face).
 4. Grant the **Microphone** and **Accessibility** permissions.
 
-**Updating:** quit the app, then drag the new version over the old one. macOS treats each version as a new app, so repeat steps 2 and 4. If the old Accessibility entry looks enabled but does not work, remove it with **−** and add the app again.
+**Updating:** a dot on the menu bar icon means there is a new version. Choose **Update available** in the menu and click **Install Update**. **Check for updates…** looks at once.
+
+**Coming from v0.0.4 or earlier:** those versions cannot update themselves. Quit the app, drag the new version over the old one and repeat steps 2 and 4 once more. If the old Accessibility entry looks enabled but does not work, remove it with **−** and add the app again.
 
 ## Use
 
@@ -80,7 +83,12 @@ Turn live typing off with **Type while speaking** in the menu.
 
 ## Privacy
 
-The app goes online only when you click **Download model**, and only for that download. Speech recognition then runs offline. Transcripts are never written to the log.
+The app goes online for two things only:
+
+- **The speech model**, when you click **Download model**.
+- **Updates.** Once a day it asks GitHub whether there is a new version. The request holds no identifier, no cookie and nothing about you or your dictations. As with any web request, GitHub sees your IP address. Switch it off with **Check for updates automatically** in the menu.
+
+Speech recognition runs offline. Transcripts are never written to the log.
 
 To notice a shortcut with <kbd>fn</kbd>, the app sees key presses while it runs. It reacts only to its own shortcut and never stores or logs keys.
 
@@ -113,7 +121,7 @@ Without an Apple Development certificate the build is signed ad hoc, and macOS a
 
 Globe Dictate is free, with no ads, no account and no tracking. It is built by one person in spare time.
 
-If it saves you some typing, **[buy me a coffee for $5](https://ko-fi.com/basekin)** ☕. Your support goes toward an Apple Developer membership ($99 a year), which would remove the security warning at first launch and let updates keep their permissions.
+If it saves you some typing, **[buy me a coffee for $5](https://ko-fi.com/basekin)** ☕. Your support goes toward an Apple Developer membership ($99 a year), which would remove the security warning at first launch.
 
 Not able to donate? A ⭐ on this repository or telling a friend helps too.
 

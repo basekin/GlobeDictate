@@ -108,6 +108,15 @@ public enum Text: String, CaseIterable, Sendable {
     case menuSupport = "menu.support"
     case menuSupportWhy = "menu.support.why"
 
+    // Updates; Sparkle's windows have their own texts
+    case menuUpdateAvailable = "menu.updateAvailable"
+    case menuCheckForUpdates = "menu.checkForUpdates"
+    case menuCheckAutomatically = "menu.checkAutomatically"
+    case updateChecking = "update.checking"
+    case updateWaiting = "update.waiting"
+    case updateFailedTitle = "update.failed.title"
+    case updateFailedBody = "update.failed.body"
+
     public var english: String {
         switch self {
         case .stateListening: "Listening…"
@@ -128,6 +137,15 @@ public enum Text: String, CaseIterable, Sendable {
         case .menuSupport: "☕ Buy me a coffee ($5)…"
         case .menuSupportWhy: "Globe Dictate is free, without ads or tracking. A coffee helps pay for the next version."
 
+        case .menuUpdateAvailable: "Update available: %@…"
+        case .menuCheckForUpdates: "Check for updates…"
+        case .menuCheckAutomatically: "Check for updates automatically"
+        case .updateChecking: "Checking for updates…"
+        case .updateWaiting: "The update waits for the dictation or download to end"
+        case .updateFailedTitle: "This copy of the app cannot update itself"
+        case .updateFailedBody:
+            "Download the newest version from github.com/basekin/GlobeDictate/releases and put it in the place of this one."
+
         case .permissionsTitle: "Globe Dictate Permissions"
         case .permissionsIntro:
             "Globe Dictate turns what you say while %@ is held into text. It needs two permissions:"
@@ -146,7 +164,7 @@ public enum Text: String, CaseIterable, Sendable {
             Globe Dictate turns your speech into text with the Whisper large-v3-turbo model, which runs on \
             this Mac. The model takes up %@ and is downloaded from huggingface.co.
 
-            The internet is used only for this download. Your voice and your text never leave this Mac.
+            The internet is used only for this download and to look for new versions. Your voice and your text never leave this Mac.
             """
         case .modelRepairHeading: "The speech model could not be opened"
         case .modelRepairBody:

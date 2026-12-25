@@ -4,7 +4,6 @@
 set -euo pipefail
 
 BUNDLE_ID="local.globedictate"
-CODESIGN_TIMEOUT=60
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP="$REPO/dist/GlobeDictate.app"
 INSTALLED="$HOME/Applications/GlobeDictate.app"
@@ -38,16 +37,7 @@ else
     echo "warning: no Apple Development identity, signing ad hoc;" \
         "macOS will ask for the permissions again after every build" >&2
 fi
-# macOS has no timeout(1). The alarm ends codesign if it waits for a keychain dialog.
-status=0
-perl -e 'alarm shift; exec @ARGV' "$CODESIGN_TIMEOUT" \
-    codesign --force --timestamp=none --sign "$IDENTITY" "$APP" || status=$?
-if [[ $status -eq 142 ]]; then
-    fail "codesign did not finish in $CODESIGN_TIMEOUT s; is a keychain dialog waiting for an answer?"
-elif [[ $status -ne 0 ]]; then
-    fail "codesign failed ($status)"
-fi
-codesign --verify --strict "$APP"
+"$REPO/scripts/sign_app.sh" "$APP" "$IDENTITY"
 
 # Copy next to the installed app first, then swap: a failed copy leaves the installed app alone.
 mkdir -p "$HOME/Applications"

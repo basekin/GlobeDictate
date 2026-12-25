@@ -8,12 +8,16 @@ let package = Package(
         .library(name: "GlobeDictateCore", targets: ["GlobeDictateCore"]),
         .executable(name: "GlobeDictate", targets: ["GlobeDictate"]),
     ],
+    dependencies: [
+        // Exact: the release scripts take the framework apart, and updates must keep working.
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.1"),
+    ],
     targets: [
         .target(name: "GlobeDictateCore"),
         .target(name: "ObjCExceptions"),
         .executableTarget(
             name: "GlobeDictate",
-            dependencies: ["GlobeDictateCore", "ObjCExceptions"],
+            dependencies: ["GlobeDictateCore", "ObjCExceptions", .product(name: "Sparkle", package: "Sparkle")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .testTarget(

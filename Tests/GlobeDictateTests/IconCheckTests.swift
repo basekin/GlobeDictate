@@ -4,7 +4,7 @@ import Testing
 @testable import GlobeDictate
 
 /// `icon-check.png`: the icon among neighbours at real size, 1x and 2x, on all menu bars, and
-/// `icon-turn.png`: one turn, enlarged and at 2x size.
+/// `icon-turn.png`: one turn, enlarged and at 2x size, with the dot for an update on one bar.
 /// `GLOBE_PREVIEW_DIR=/some/folder swift test --filter writeIconCheck`
 @Test(.enabled(if: previewFolder != nil))
 func writeIconCheck() throws {
@@ -34,7 +34,7 @@ func writeIconCheck() throws {
         for (row, bar) in [MenuBarStyle.salmon, MenuBarStyle.green].enumerated() {
             bar.fill(CGRect(x: 0, y: row * 160, width: 12 * 108, height: 160), in: context)
             for step in 0..<12 {
-                let look = MenuIconLook(rotation: 2 * .pi * Float(step) / 12)
+                let look = MenuIconLook(rotation: 2 * .pi * Float(step) / 12, hasDot: row == 1)
                 let image = try #require(icon.bitmap(look, scale: 2)?.cgImage)
                 bar.draw(image, in: CGRect(x: step * 108, y: row * 160 + 48, width: 108, height: 108), of: context)
                 bar.draw(image, in: CGRect(x: step * 108 + 36, y: row * 160 + 6, width: 36, height: 36), of: context)

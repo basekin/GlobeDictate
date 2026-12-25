@@ -6,11 +6,21 @@ struct FocusLoan {
     private var previousApp: NSRunningApplication?
 
     mutating func take(for window: NSWindow) {
-        if !NSApp.isActive { previousApp = NSWorkspace.shared.frontmostApplication }
+        remember()
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
         // macOS may refuse to activate the app; the window must not stay behind others then.
         window.orderFrontRegardless()
+    }
+
+    /// For a window that comes to the front by itself.
+    mutating func remember() {
+        if !NSApp.isActive { previousApp = NSWorkspace.shared.frontmostApplication }
+    }
+
+    /// The user went on in this app.
+    mutating func follow(_ app: NSRunningApplication) {
+        previousApp = app
     }
 
     mutating func giveBack() {

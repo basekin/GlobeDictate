@@ -466,6 +466,31 @@ private func holdMain(milliseconds: Double) { Thread.sleep(forTimeInterval: mill
         animator = MenuIconAnimator(renderer: renderer)
     }
 
+    /// In a corner of its own, whatever the globe does, and gone with the update.
+    @Test func dotIsShownInEveryPicture() throws {
+        func corner(_ image: NSImage) throws -> (dot: CGFloat, gap: CGFloat) {
+            let bitmap = try #require(image.representations.last as? NSBitmapImageRep)
+            func opacity(_ x: Int, _ y: Int) -> CGFloat { bitmap.colorAt(x: x, y: y)?.alphaComponent ?? -1 }
+            // At 2x, from the top left: the middle of the dot, and just outside of it.
+            return (opacity(30, 5), opacity(25, 10))
+        }
+        var images: [NSImage] = []
+        animator.onImage = { images.append($0) }
+        animator.update(state: .ready, isRecording: false)
+        #expect(try corner(try #require(images.last)).dot < 0.5)
+        animator.hasDot = true
+        animator.tick()
+        animator.update(state: .listening, isRecording: true)
+        animator.update(state: .error("x"), isRecording: false)
+        for image in images.dropFirst() {
+            #expect(try corner(image).dot == 1)
+            #expect(try corner(image).gap < 0.1)
+        }
+        #expect(images.count >= 4)
+        animator.hasDot = false
+        #expect(try corner(try #require(images.last)).dot < 0.5)
+    }
+
     /// Only a template image comes out white on one menu bar and black on another at the same time.
     @Test func everyImageIsATemplate() async throws {
         var images: [NSImage] = []

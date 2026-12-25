@@ -23,6 +23,14 @@ final class MenuIconAnimator {
     var isSeen = true {
         didSet { if isSeen != oldValue { show(at: clock()) } }
     }
+    /// The small dot that points to news in the menu.
+    var hasDot = false {
+        didSet {
+            guard hasDot != oldValue else { return }
+            turn = Array(repeating: nil, count: Self.spinSteps)
+            show(at: clock())
+        }
+    }
     /// 0 while still.
     var framesPerSecond: Double { timer.map { 1 / $0.timeInterval } ?? 0 }
 
@@ -133,13 +141,13 @@ final class MenuIconAnimator {
         let step = Int((rotation / (2 * .pi) * Float(steps)).rounded())
         let index = (step % steps + steps) % steps
         if let image = turn[index] { return image }
-        let image = renderer.image(MenuIconLook(rotation: 2 * .pi * Float(index) / Float(steps)))
+        let image = renderer.image(MenuIconLook(rotation: 2 * .pi * Float(index) / Float(steps), hasDot: hasDot))
         turn[index] = image
         return image
     }
 
     private func look(at now: Double) -> MenuIconLook {
-        var look = MenuIconLook(rotation: rotation, strengths: motion.voice.strengths)
+        var look = MenuIconLook(rotation: rotation, strengths: motion.voice.strengths, hasDot: hasDot)
         if isRecording { return look }
         if isError { look.opacity = 0.4 }
         look.startup = startup?.frame(at: now)

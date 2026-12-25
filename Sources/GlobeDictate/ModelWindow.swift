@@ -46,8 +46,10 @@ final class ModelWindow: NSObject, NSWindowDelegate {
         window?.close()
     }
 
+    var isDownloading: Bool { downloader.isRunning }
+
     func closeIfIdle() {
-        if !downloader.isRunning { close() }
+        if !isDownloading { close() }
     }
 
     func windowWillClose(_ notification: Notification) {

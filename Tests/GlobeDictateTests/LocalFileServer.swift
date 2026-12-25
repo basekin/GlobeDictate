@@ -15,6 +15,8 @@ final class LocalFileServer: @unchecked Sendable {
         /// Sends one piece of this many bytes and then nothing more.
         case stall(after: Int)
         case status(Int)
+        /// Answers as usual, but after so many seconds.
+        case late(TimeInterval)
     }
 
     struct Request: Equatable {
@@ -27,6 +29,8 @@ final class LocalFileServer: @unchecked Sendable {
     private var files: [String: Data]
     private var behaviours: [Behaviour] = []
     private var log: [Request] = []
+    private var heads: [String] = []
+    private var extraHeaders = ""
     private var stalled: [NWConnection] = []
 
     /// `files` by the last part of their path.
@@ -54,6 +58,12 @@ final class LocalFileServer: @unchecked Sendable {
 
     var requests: [Request] { queue.sync { log } }
 
+    /// Every request as it came, with all its headers.
+    var requestHeads: [String] { queue.sync { heads } }
+
+    /// Lines for the head of every answer, each with its line end.
+    func add(headers: String) { queue.sync { extraHeaders = headers } }
+
     /// For the next requests, one each; `.normal` after that.
     func behave(_ next: Behaviour...) { queue.sync { behaviours = next } }
 
@@ -77,6 +87,7 @@ final class LocalFileServer: @unchecked Sendable {
         let lines = request.components(separatedBy: "\r\n")
         let path = lines[0].split(separator: " ")[1]
         let range = lines.first { $0.lowercased().hasPrefix("range: ") }.map { String($0.dropFirst(7)) }
+        heads.append(request)
         log.append(Request(path: String(path), range: range))
         let behaviour = behaviours.isEmpty ? .normal : behaviours.removeFirst()
 
@@ -96,6 +107,10 @@ final class LocalFileServer: @unchecked Sendable {
         }
         switch behaviour {
         case .normal: send(connection, status, body, headers)
+        case .late(let delay):
+            queue.asyncAfter(deadline: .now() + delay) { [self, status, body, headers] in
+                send(connection, status, body, headers)
+            }
         case .ignoreRanges: send(connection, "200 OK", file)
         case .loginPage: send(connection, "200 OK", Data("<html>Welcome</html>".utf8))
         case .endless: send(connection, "200 OK", file + file, saysLength: false)
@@ -112,7 +127,7 @@ final class LocalFileServer: @unchecked Sendable {
         only count: Int? = nil, closes: Bool = true, saysLength: Bool = true
     ) {
         let length = saysLength ? "Content-Length: \(body.count)\r\n" : ""
-        let head = "HTTP/1.1 \(status)\r\n\(length)\(headers)Connection: close\r\n\r\n"
+        let head = "HTTP/1.1 \(status)\r\n\(length)\(headers)\(extraHeaders)Connection: close\r\n\r\n"
         connection.send(content: Data(head.utf8) + body.prefix(count ?? body.count), completion: .contentProcessed { [queue] _ in
             guard closes else { return }
             // URLSession may drop what it has not handed over yet when the connection breaks.

@@ -55,11 +55,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var dictationProblem: String?
     private var activity: (token: NSObjectProtocol, isRecording: Bool)?
     private var terminationSignal: DispatchSourceSignal?
+    private let restartGate = RestartGate()
+    private lazy var updater = SparkleUpdater(gate: restartGate)
 
     // MARK: - Life cycle
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         TemporaryRecordings.deleteAll()
+        dictationProblem = MessageAfterRestart.take()
         quitCleanlyOnTerminationSignal()
         connect()
         do {
@@ -76,6 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateStatus()
         // Last, so that the hotkey and the model do not wait for the graphics.
         prepareOverlay()
+        updater?.start()
     }
 
     /// The first steps that make sense only once there is a model.
@@ -110,11 +114,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateStatus()
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // Not `.terminateLater`, which would keep the dictation's timers from running.
+        restartGate.allowsQuitting { NSApp.terminate(nil) } ? .terminateNow : .terminateCancel
+    }
+
+    /// Whether quitting now would lose something the user has said.
+    private var isDictating: Bool {
+        recorder.isRecording || hotkey.isActive || machine.isWorking || liveTyping.isActive || !inserter.isIdle
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         recorder.discard()
         transcriber.stop()
         inserter.restoreNow()
         liveTyping.quit()
+        if restartGate.isReleased { MessageAfterRestart.leave(dictationProblem) }
         TemporaryRecordings.deleteAll()
         Log.app.notice("quit")
     }
@@ -182,6 +197,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.onToggleLaunchAtLogin = { [weak self] in self?.toggleLaunchAtLogin() }
         statusItem.onCheckPermissions = { [weak self] in self?.showPermissions() }
         statusItem.onRestart = { [weak self] in self?.send(.userRestart) }
+        statusItem.updater = updater
+        restartGate.isBusy = { [weak self] in
+            guard let self else { return false }
+            return isDictating || modelWindow.isDownloading
+        }
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(didWake), name: NSWorkspace.didWakeNotification, object: nil
         )
