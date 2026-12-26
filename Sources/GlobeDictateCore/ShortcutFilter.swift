@@ -22,6 +22,8 @@ public struct ShortcutFilter: Sendable {
     public var isHeld: Bool { swallowedKey == code && !isUnsure }
     /// Grows with every key the user pressed, or may have pressed, that was not the shortcut.
     public private(set) var otherKeyPresses = 0
+    /// The part of them that was not seen.
+    public private(set) var hiddenKeyPresses = 0
     /// While the user chooses a new shortcut, the present one does nothing.
     public var isCapturing = false
     /// What some keyboards send for the globe key, which is fn: no typing.
@@ -53,6 +55,7 @@ public struct ShortcutFilter: Sendable {
     /// The user may have typed without the tap seeing it, which must count as typing.
     public mutating func keysWereHidden() {
         otherKeyPresses += 1
+        hiddenKeyPresses += 1
     }
 
     public mutating func handle(_ kind: Kind, code: UInt32, flags: CGEventFlags, isRepeat: Bool) -> Verdict {

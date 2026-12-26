@@ -172,20 +172,32 @@ private extension [PartialSchedule.Request] {
     #expect(made.contains { $0.purpose == .settle(atPause: true) })
 }
 
-@Test func languageIsKeptOnceTwoLongerGuessesAgree() {
+@Test func onlyAClearLanguageIsGivenOn() {
     var language = SteadyLanguage()
-    language.heard("en", samples: 12_000)
-    language.heard("en", samples: 20_000)
+    language.heard("en", isClear: false)
     #expect(language.hint == nil)
-    language.heard("tr", samples: 32_000)
-    language.heard("en", samples: 36_000)
-    language.heard("tr", samples: 40_000)
-    #expect(language.hint == nil)
-    language.heard("tr", samples: 44_000)
+    language.heard("tr", isClear: true)
+    language.heard("en", isClear: false)
     #expect(language.hint == "tr")
-    language.heard("en", samples: 50_000)
-    language.heard("en", samples: 55_000)
-    #expect(language.hint == "tr")
+    language.heard("en", isClear: true)
+    #expect(language.hint == "en")
+}
+
+/// The same audio would have the same answer. The guesses go on, and a later pause is taken.
+@Test func failedCutIsNotTriedAgain() {
+    let recording = speech(6) + pause(0.8) + speech(5) + pause(0.8) + speech(5)
+    let made = requests(for: recording) { $0.isGuess || $0.samples.upperBound > 8 * 16_000 ? "word" : "" }
+    let cuts = made.filter { !$0.isGuess }
+    #expect(cuts.count == 2 && cuts[0].samples.upperBound < cuts[1].samples.upperBound)
+    #expect(cuts.last.map { (11.8...12.6).contains(seconds($0.samples.upperBound)) } == true)
+    #expect(made.count(from: 8.2, to: 11) >= 20)
+}
+
+/// The model was busy: nothing is known about that cut.
+@Test func cutThatWasNotAskedForIsTriedAgain() {
+    let recording = speech(6) + pause(0.8) + speech(4)
+    let made = requests(for: recording, cost: 0) { $0.isGuess || $0.samples.upperBound > 8 * 16_000 ? "word" : "" }
+    #expect(made.count { !$0.isGuess } > 2)
 }
 
 // MARK: Noise
@@ -267,4 +279,39 @@ func softSpeechAfterLoudSpeechIsAskedAboutWithoutAGap(pause: Double) {
 @Test func noiseAtTheEdgeOfSilenceIsAskedAboutOnlyAFewTimes() {
     let made = requests(for: speech(3) + noise(30, level: 0.004))
     #expect(made.count(from: 7, to: 99) <= 6)
+}
+
+// MARK: Nobody speaks
+
+/// Like the sidecar with its voice detector: words for what is louder than the noise, else a blank.
+private func detected(in audio: ArraySlice<Float>, voice: Float) -> String {
+    let words = heardWords(in: audio, voice: voice)
+    return words.isEmpty ? PartialSchedule.nobodySpeaks : words
+}
+
+@Test(arguments: [0.006, 0.02, 0.05] as [Float])
+func noiseBeforeSpeechDoesNotPileUpAndSpeechIsAskedAboutAtOnce(level: Float) {
+    let recording = noise(20, level: level) + noise(2, level: level * 1.6)
+    let made = requests(for: recording, cost: 0.004) { detected(in: recording[$0.samples], voice: level * 1.25) }
+    #expect(made.allSatisfy { seconds($0.samples.upperBound) > 20 || seconds($0.samples.count) < 0.7 })
+    #expect(made.allSatisfy { $0.isGuess })
+    #expect(made.count(from: 20, to: 20.11) >= 1)
+    #expect(made.last.map { seconds($0.samples.lowerBound) > 19 } == true)
+}
+
+/// Without a blank as answer, soft speech that is hardly louder than the noise before it is missed.
+@Test func softSpeechIsFoundHoweverLongTheNoiseLasted() {
+    let recording = speech(8) + noise(30, level: 0.006) + noise(2, level: 0.0075)
+    let made = requests(for: recording, cost: 0.004) { request in
+        // The speech at the end differs from the noise by its sound.
+        request.samples.upperBound > 38 * 16_000 + 4_800 ? "word" : detected(in: recording[request.samples], voice: 0.05)
+    }
+    #expect(made.count(from: 38.3, to: 40) >= 10)
+}
+
+/// A word before the noise is not forgotten with it.
+@Test func speechBeforeTheNoiseIsKept() {
+    let recording = noise(3, level: 0.006) + speech(1) + noise(1.5, level: 0.006)
+    let made = requests(for: recording) { detected(in: recording[$0.samples], voice: 0.05) }
+    #expect(made.last.map { (2.0...3.0).contains(seconds($0.samples.lowerBound)) } == true)
 }

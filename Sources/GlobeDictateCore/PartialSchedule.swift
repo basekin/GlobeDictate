@@ -20,6 +20,10 @@ public struct PartialSchedule: Sendable {
         public var isGuess: Bool { if case .guess = purpose { true } else { false } }
     }
 
+    /// The text of an answer when nobody speaks in the audio (whisper_server.py). Finding that out
+    /// takes a few milliseconds, as Whisper is not asked.
+    public static let nobodySpeaks = " "
+
     private static let second = 16_000
     /// One guess follows the other while there is speech, or the text could not keep up with it.
     private static let shortestInterval = 0.05
@@ -36,6 +40,8 @@ public struct PartialSchedule: Sendable {
     /// Without a usable answer the segment is given up at this length, or the cost would grow.
     private static let hopeless = 28 * second
     private static let earliestCut = 4 * second
+    /// What is kept of audio without speech, in case a word is just beginning.
+    private static let beginning = second / 2
 
     /// The audio is measured in blocks of 50 ms.
     private static let block = second / 20
@@ -66,6 +72,8 @@ public struct PartialSchedule: Sendable {
     private var rest: [Float] = []
     private var askedUpTo = 0
     private var quietGuesses = 0
+    /// A cut up to here had no usable answer, and would not have one the next time either.
+    private var failedCut = 0
     /// Up to where there was speech, a louder moment or a new text.
     private var newsAt = 0
     /// The texts of the current segment since the last speech.
@@ -95,8 +103,7 @@ public struct PartialSchedule: Sendable {
     public mutating func next() -> Request? {
         guard heard - max(askedUpTo, start) >= interval, heard - start >= Self.shortest else { return nil }
         guard !isSilent(powers[...]) else {
-            // Keep a little, in case a word is just beginning.
-            drop(powers.count - Self.second / 2 / Self.block)
+            drop(powers.count - Self.beginning / Self.block)
             return nil
         }
         if let cut = cut() {
@@ -137,6 +144,14 @@ public struct PartialSchedule: Sendable {
     /// `text` is empty if there is no usable answer, and `cost` is the time it took. After a settled
     /// segment the next one begins; without a usable answer it is asked about again.
     public mutating func answered(_ request: Request, text: String, cost: TimeInterval) {
+        guard text != Self.nobodySpeaks else {
+            // Listening goes on, however steady the noise is: speech in it may be soft.
+            newsAt = heard
+            texts = []
+            interval = Int(Self.shortestInterval * Double(Self.second))
+            drop((request.samples.upperBound - start - Self.beginning) / Self.block)
+            return
+        }
         let isUsable = !text.isEmpty
         let pause = cost > Self.slowAnswer ? cost * Self.intervalPerSlowAnswer
             : isUsable ? Self.shortestInterval : Self.intervalAfterFailure
@@ -146,7 +161,11 @@ public struct PartialSchedule: Sendable {
             if isUsable, texts.insert(text.wordKey).inserted { newsAt = request.samples.upperBound }
             return
         }
-        guard isUsable || askedUpTo - start >= Self.hopeless else { return }
+        guard isUsable || askedUpTo - start >= Self.hopeless else {
+            // Without a cost it was not even asked for, as the model was busy.
+            if cost > 0 { failedCut = request.samples.upperBound }
+            return
+        }
         let blocks = (request.samples.upperBound - start) / Self.block
         let power = powers[..<blocks].max() ?? 0
         if power > settledPower * Self.quietPart * Self.quietPart { settledPower = power }
@@ -166,7 +185,7 @@ public struct PartialSchedule: Sendable {
     private mutating func dropNoise(comparedWith loudest: Float) {
         let quiet = quiet(comparedWith: loudest)
         guard texts.isEmpty, powers.allSatisfy({ $0 < quiet * quiet }) else { return }
-        drop(powers.count - Self.second / 2 / Self.block)
+        drop(powers.count - Self.beginning / Self.block)
     }
 
     /// Whether no 250 ms of it reach the level.
@@ -188,7 +207,8 @@ public struct PartialSchedule: Sendable {
         let earliest = Self.earliestCut / Self.block + Self.pauseBlocks
         let latest = length < Self.longest ? powers.count - Self.blocksAfterPause : powers.count
         for end in stride(from: latest, through: earliest, by: -1)
-        where powers[end - Self.pauseBlocks..<end].allSatisfy({ $0 < quiet * quiet })
+        where start + end * Self.block > failedCut + Self.pauseBlocks * Self.block
+            && powers[end - Self.pauseBlocks..<end].allSatisfy({ $0 < quiet * quiet })
             && (length >= Self.longest || !isSilent(powers[end...])) {
             return (end - Self.pauseBlocks / 2, true)
         }
@@ -199,18 +219,14 @@ public struct PartialSchedule: Sendable {
     }
 }
 
-/// Keeps the language of one recording steady once it is clear.
+/// The language that was last heard clearly in a recording. What is unclear, such as a hum or a single
+/// foreign word, does not change it.
 public struct SteadyLanguage: Sendable {
     public private(set) var hint: String?
-    private var last: String?
-    /// Shorter guesses often mistake the language.
-    private static let clearLength = 32_000
 
     public init() {}
 
-    public mutating func heard(_ language: String, samples: Int) {
-        guard hint == nil, samples >= Self.clearLength else { return }
-        if language == last { hint = language }
-        last = language
+    public mutating func heard(_ language: String, isClear: Bool) {
+        if isClear { hint = language }
     }
 }

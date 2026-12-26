@@ -22,7 +22,8 @@ final class ShortcutTap {
 
     var isHeld: Bool { filter.withLock { $0.isHeld } }
     /// Keys the user pressed that were not the shortcut.
-    var otherKeyPresses: Int { filter.withLock { $0.otherKeyPresses } }
+    /// `hidden`: those of them that may only have been missed.
+    var otherKeyPresses: (all: Int, hidden: Int) { filter.withLock { ($0.otherKeyPresses, $0.hiddenKeyPresses) } }
 
     func change(_ body: @Sendable (inout ShortcutFilter) -> Void) {
         filter.withLock(body)

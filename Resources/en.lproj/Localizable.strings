@@ -66,7 +66,7 @@
 "sidecar.loadTimeout" = "The model did not load in time";
 "sidecar.startFailed" = "The transcription process could not be started";
 "sidecar.noReply" = "The transcription process did not respond";
-"sidecar.scriptMissing" = "whisper_server.py was not found in the app";
+"sidecar.fileMissing" = "%@ was not found in the app";
 "sidecar.loadFailed" = "The model could not be loaded: %@";
 "sidecar.closed" = "The transcription process closed unexpectedly";
 "runtime.incomplete" = "The app is incomplete; download and install GlobeDictate again";

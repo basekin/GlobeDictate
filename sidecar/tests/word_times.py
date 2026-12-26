@@ -16,7 +16,7 @@ def main():
     results = []
     for path in sys.argv[1:]:
         samples = read_wav(path)
-        text, language = transcriber.transcribe(samples)
+        text, language = transcriber.final(samples)
         timed = mlx_whisper.transcribe(
             samples,
             path_or_hf_repo=DEFAULT_MODEL,

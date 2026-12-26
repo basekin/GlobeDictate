@@ -5,14 +5,17 @@ public struct TranscribeRequest: Codable, Equatable, Sendable {
     public let wav: String
     /// A quick guess at a recording that is still going on. nil means a final text.
     public let partial: Bool?
-    /// "tr" or "en" to skip the detection.
+    /// The language of what came before.
     public let lang: String?
+    /// Neither a guess nor a final text: the audio from this position on, to work ahead for the final one.
+    public let prepare: Int?
 
-    public init(id: Int, wav: String, isPartial: Bool = false, language: String? = nil) {
+    public init(id: Int, wav: String, isPartial: Bool = false, language: String? = nil, prepareFrom position: Int? = nil) {
         self.id = id
         self.wav = wav
         partial = isPartial ? true : nil
         lang = language
+        prepare = position
     }
 }
 
@@ -20,6 +23,10 @@ public struct TranscribeResponse: Codable, Equatable, Sendable {
     public var id: Int?
     public var text: String?
     public var lang: String?
+    /// The language was heard clearly.
+    public var clear: Bool?
+    /// Up to where the final text is prepared.
+    public var end: Int?
     public var ms: Int?
     public var ready: Bool?
     public var error: String?
@@ -32,6 +39,8 @@ extension TranscribeResponse {
         id = try c.decodeIfPresent(Int.self, forKey: .id)
         text = try c.decodeIfPresent(String.self, forKey: .text)
         lang = try c.decodeIfPresent(String.self, forKey: .lang)
+        clear = try c.decodeIfPresent(Bool.self, forKey: .clear)
+        end = try c.decodeIfPresent(Int.self, forKey: .end)
         ms = (try? c.decode(Double.self, forKey: .ms)).flatMap { Int(exactly: $0.rounded()) }
         ready = try c.decodeIfPresent(Bool.self, forKey: .ready)
         error = try c.decodeIfPresent(String.self, forKey: .error)

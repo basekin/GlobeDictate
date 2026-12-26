@@ -293,3 +293,150 @@ private func shown(_ guesses: String...) -> [String] {
 @Test func guessesAreMadeTypable() {
     #expect(shown("satır\nbir\tiki\u{7}", "satır\nbir\tiki\u{7}").last == "satır bir iki")
 }
+
+// MARK: - A word too far back to correct
+
+/// Fast speech without a pause, as Whisper guessed it: once "lızı" has become "hızlı" more than 80
+/// characters back, the text must still go on.
+@Test(arguments: [("lızı lızı", "hızlı hızlı"), ("yaşay", "ya şey"), ("ya şey", "yaşay")])
+func textGoesOnAfterAWordTooFarBack(old: String, new: String) {
+    let words = "konuşuyorum ki sen de bunu ölçebilesin çünkü uzun konuşmalarda bir yerden sonra yazmayı bırakıyor ve bunun neden olduğunu anlamak istiyorum önce uygulamanın kayıtlarına bakman lazım orada her tahminin ne kadar sürdüğü yazıyor sonra bunları alt alta koyup hangi saniyede yavaşladığını bulman gerekiyor"
+        .split(separator: " ").map(String.init)
+    var transcript = LiveTranscript(), shown = "", mostDeletions = 0
+    for count in 1...words.count {
+        let begin = count < 14 ? old : new
+        transcript.add("Şimdi ben \(begin) " + words[..<count].joined(separator: " ") + "...")
+        mostDeletions = max(mostDeletions, TextEdit(from: shown, to: transcript.text).deletions)
+        shown = transcript.text
+        // Three guesses must agree on the new word; until then the text may wait.
+        if count > 17 { #expect(shown.contains(words[..<(count - 1)].joined(separator: " ")), "\(count): \(shown)") }
+    }
+    #expect(shown.hasPrefix("Şimdi ben \(old) "))
+    // Calmly: nothing is taken back to correct what is not in reach.
+    #expect(mostDeletions < 20)
+    let final = "Şimdi ben \(new) " + words.joined(separator: " ")
+    transcript.settle(final, atPause: false)
+    #expect(transcript.text == "Şimdi ben \(old) " + words.joined(separator: " "))
+}
+
+/// The segment ends while the text on the screen is behind: what is missing comes with its end.
+@Test func endOfASegmentAddsWhatIsMissing() {
+    let long = (10..<24).map { "sözcük\($0)" }.joined(separator: " ")
+    var transcript = LiveTranscript()
+    transcript.add("Neko'nun " + long)
+    transcript.add("Neko'nun " + long)
+    transcript.settle("Reponun " + long + " bir iki üç", atPause: true)
+    #expect(transcript.text == "Neko'nun " + long + " bir iki üç")
+}
+
+/// A sentence that Whisper makes up for a moment does not replace the text.
+@Test func anotherSentenceDoesNotReplaceTheText() {
+    let long = (10..<24).map { "sözcük\($0)" }.joined(separator: " ")
+    var transcript = LiveTranscript()
+    transcript.add(long)
+    transcript.add(long)
+    let shown = transcript.text
+    for _ in 0..<5 { transcript.add("İzlediğiniz için teşekkür ederim.") }
+    #expect(transcript.text == shown)
+}
+
+/// A segment ends in the middle of what is shown, and its last word turns out to be another one:
+/// the words after it belong to the next segment, and must not come twice.
+@Test(arguments: ["düzelt", "güzel", "düzelt onu"])
+func wordsAfterAnUnclearEndAreNotRepeated(end: String) {
+    let first = "orada kısayolu yanlış yazmışsın galiba onu da", second = "sonra bana ne olduğunu kısaca anlat ve testleri"
+    var transcript = LiveTranscript()
+    for _ in 0..<2 { transcript.add("Bir de Neko dosyasını güncelle \(first) güzel \(second) çalıştır") }
+    transcript.settle("Bir de readme dosyasını güncelle \(first) \(end).", atPause: true)
+    for _ in 0..<3 { transcript.add("Sonra bana ne olduğunu kısaca anlat ve testleri çalıştır hemen şimdi") }
+    #expect(transcript.text.lowercased().components(separatedBy: "sonra bana").count == 2, "\(transcript.text)")
+    #expect(transcript.text.lowercased().contains(second))
+}
+
+/// A word far back changes from guess to guess, and the last word shown turns out to be another one.
+@Test func textGoesOnWhenAlsoTheLastShownWordChanges() {
+    let middle = "konuşmalarda bir yerden sonra yazmayı bırakıyor ve bunun neden olduğunu anlamak istiyorum sonra bunları alt alta koyup yavaşladığını"
+    let rest = "bulman gerekiyor bence sorun ya ekran kartında ya da cümleler hiç bitmediği için".split(separator: " ").map(String.init)
+    var transcript = LiveTranscript()
+    for _ in 0..<2 { transcript.add("Sen de bunu ölçebilesin uzun \(middle) bulmam") }
+    transcript.add("Sen de bunu ölçebilesin uzun \(middle) bulmam ge")
+    for count in 2...rest.count {
+        let far = count % 2 == 0 ? "ölçebilirsin" : "ölçesin"
+        transcript.add("Sen de bunu \(far) uzun \(middle) " + rest[..<count].joined(separator: " ") + "...")
+    }
+    #expect(transcript.text == "Sen de bunu ölçebilesin uzun \(middle) " + rest.joined(separator: " "))
+}
+
+// MARK: - A beginning with many other words
+
+private let tail = ["güneş", "batınca", "herkes", "eve", "döndü", "ve", "ışıkları", "yaktı", "sonra", "uzun", "uzun", "sohbet", "edip", "çay", "içti"]
+private let wrongStart = "17-3 kervan yola çıkmış Dağ-Taşı'yı aşıyormuş hepsi birlikte neşeyle uzaktaki köye doğru gidiyormuş akşam olurken"
+private let rightStart = "on yedi üç kervan yola koyulmuş dağları taşları aşarken hep beraber neşeyle uzaktaki şehre doğru gitmiş akşam olurken"
+
+/// More than a third of the words shown are others in every later guess, too far back to correct.
+/// The place where the text goes on is still certain.
+@Test func textGoesOnAfterABeginningWithManyOtherWords() {
+    var transcript = LiveTranscript(), before = "", deleted = 0
+    for count in 1...tail.count {
+        transcript.add((count < 4 ? wrongStart : rightStart) + " " + tail[..<count].joined(separator: " ") + "...")
+        deleted = max(deleted, TextEdit(from: before, to: transcript.text).deletions)
+        before = transcript.text
+        if count > 6 { #expect(transcript.text.hasSuffix(tail[..<count].joined(separator: " ")), "\(count)") }
+    }
+    #expect(transcript.text == wrongStart + " " + tail.joined(separator: " "))
+    #expect(deleted < 20)
+    #expect(transcript.held == nil)
+}
+
+/// The same with a pair of common words that comes twice, before, in or after what is shown: no
+/// passage twice, and none left out.
+@Test(arguments: [
+    "sonra bir de elma aldı ve eve doğru yürüdü sonra bir de süt aldı",
+    "ve bir de baktı ki kapı açık ve bir de pencere kırık ve bir de çatı akıyor",
+    "bir de ben bir de sen bir de o geldi bir de kardeşi geldi",
+])
+func commonWordsThatComeTwiceDoNotMisleadTheText(rest: String) {
+    let words = rest.split(separator: " ").map(String.init)
+    for change in 2..<words.count {
+        var transcript = LiveTranscript()
+        for count in 1...words.count {
+            transcript.add((count < change ? wrongStart : rightStart) + " " + words[..<count].joined(separator: " ") + "...")
+            // Behind for a while perhaps, but never anything else than the words in their order.
+            let shown = transcript.text.split(separator: " ").map(String.init)
+            for start in [wrongStart, rightStart] where transcript.text.hasPrefix(start + " ") {
+                let mine = Array(shown.dropFirst(start.split(separator: " ").count))
+                #expect(mine == Array(words.prefix(mine.count)), "changed at \(change), word \(count)")
+            }
+            #expect([wrongStart, rightStart].contains { transcript.text.hasPrefix($0) || $0.hasPrefix(transcript.text) }, "changed at \(change), word \(count)")
+        }
+        #expect(transcript.text.hasSuffix(rest) || transcript.held != nil, "changed at \(change)")
+    }
+}
+
+/// A pair that comes twice in the guess, once of them where only the wrong words are shown.
+@Test func pairWithTwoPlacesIsNoPlaceToGoOn() {
+    let typed = "yanlış duyulmuş kelimeler burada duruyor hepsi de bambaşka şeyler söylüyor gibi sanki değil mi acaba bir de"
+    let guess = "doğrusu şuydu bir de elma toplandı köydeki bahçeden sabahın erken saatinde kimse uyanmadan bir de süt alındı"
+    #expect(LiveTypingPlan.joined(typed, with: guess, isCalm: true, isLive: true) == nil)
+    // A longer stretch that comes only once is.
+    #expect(LiveTypingPlan.joined(typed, with: guess.replacingOccurrences(of: "uyanmadan", with: "acaba"), isCalm: true, isLive: true)
+        == typed + " süt alındı")
+    // At the end of a dictation the strict rule stays.
+    #expect(LiveTypingPlan.joined(typed, with: guess.replacingOccurrences(of: "uyanmadan", with: "acaba"), isCalm: true, limit: .max) == nil)
+}
+
+@Test func reasonIsKnownWhenNothingNewIsShown() {
+    var transcript = LiveTranscript()
+    for _ in 0..<2 { transcript.add(wrongStart + " " + tail[..<4].joined(separator: " ")) }
+    #expect(transcript.held == nil)
+    // Nothing in common: a sentence that Whisper has made up, longer than what is shown.
+    let other = (0..<40).map { "başka\($0)" }
+    for count in [36, 38, 40] { transcript.add(other[..<count].joined(separator: " ")) }
+    #expect(transcript.held?.reason == .rejectedNoJoint)
+    #expect((transcript.held?.behind ?? 0) > 100)
+    transcript.add(other.joined(separator: " "))
+    #expect(transcript.held?.reason == .guessNotGrowing)
+    transcript.add(wrongStart + " " + tail[..<5].joined(separator: " "))
+    transcript.add(wrongStart + " " + tail[..<6].joined(separator: " "))
+    #expect(transcript.held == nil)
+}

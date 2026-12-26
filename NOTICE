@@ -6,7 +6,8 @@ Globe Dictate is licensed under the PolyForm Noncommercial License 1.0.0, see LI
 The name, the logo and the artwork are not covered by that license, see TRADEMARKS.md.
 
 The downloadable app contains third-party software under its own licenses, among it Python, MLX,
-mlx-whisper, NumPy, tiktoken and Sparkle. The license texts are inside the app, in
-Contents/Resources/licenses and next to the packages in Contents/Resources/python.
+mlx-whisper, NumPy, tiktoken, Sparkle and the weights of the Silero voice activity detector (MIT).
+The license texts are inside the app, in Contents/Resources/licenses, Contents/Resources/sidecar and
+next to the packages in Contents/Resources/python.
 
 The land mask was made from Natural Earth data (public domain).

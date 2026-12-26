@@ -3,7 +3,7 @@ import GlobeDictateCore
 
 /// The WAV files handed to the sidecar. Each lives only until it is transcribed.
 enum TemporaryRecordings {
-    private static let folder = FileManager.default.temporaryDirectory
+    static let folder = FileManager.default.temporaryDirectory
         .appending(path: AppFolder.name, directoryHint: .isDirectory)
 
     /// Leaves no file behind if it throws. `writeWAV` is replaced in tests.

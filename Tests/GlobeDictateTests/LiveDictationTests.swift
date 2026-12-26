@@ -30,6 +30,14 @@ private final class TypedText: @unchecked Sendable {
 
     func click() { lock.withLock { clicks += 1 } }
 
+    var isScreenReadable = false
+
+    /// The event tap's view of the keys.
+    private var filter = ShortcutFilter(code: 46, modifiers: .fn)
+    func press(_ kind: ShortcutFilter.Kind, _ code: UInt32, _ flags: CGEventFlags, isRepeat: Bool = false) -> ShortcutFilter.Event? {
+        lock.withLock { filter.handle(kind, code: code, flags: flags, isRepeat: isRepeat).event }
+    }
+
     /// Keeps all letters but the first of each text waiting.
     var isHeld = false
     private var held: [() -> Void] = []
@@ -37,7 +45,7 @@ private final class TypedText: @unchecked Sendable {
     private var isRefusing = false
     func refuseKeys() { lock.withLock { isRefusing = true } }
 
-    private func press(_ key: TypedKey) {
+    func press(_ key: TypedKey) {
         lock.withLock { if case .text(let new) = key { text += new } else { text.removeLast() } }
     }
 
@@ -45,13 +53,18 @@ private final class TypedText: @unchecked Sendable {
         LiveTyper(system: .init(
             mayType: { true }, frontApp: { 1 }, focus: { Focus(app: 1) }, target: { _ in .terminal },
             input: { _ in
-                InputSnapshot(keyDowns: 0, keyUps: 0, clicks: self.lock.withLock { self.clicks }, hotkeyPresses: 1, isHotkeyDown: true)
+                self.lock.withLock {
+                    InputSnapshot(
+                        keyDowns: 0, keyUps: 0, clicks: self.clicks, hotkeyPresses: 0, isHotkeyDown: false,
+                        otherKeyPresses: self.filter.otherKeyPresses, hiddenKeyPresses: self.filter.hiddenKeyPresses
+                    )
+                }
             },
-            caret: { _, _ in nil }, post: { key in
+            caret: { _, _ in nil }, screen: { _ in self.isScreenReadable ? .text("% " + self.value) : .untold }, post: { key in
                 if self.lock.withLock({ self.isRefusing }) { return false }
                 self.press(key)
                 return true
-            }, pause: { _ in }, later: { if self.isHeld { self.held.append($1) } else { $1() } }
+            }, bundleIdentifier: { _ in "com.example.terminal" }, pause: { _ in }, later: { if self.isHeld { self.held.append($1) } else { $1() } }
         ))
     }
 }
@@ -68,22 +81,87 @@ final class LiveDictationTests {
     private var canBegin = true
     private var asked: [(wav: URL, language: String?, answer: (Result<Guess, Error>) -> Void)] = []
     private var typed: [String] = []
+    private var prepared: [(wav: URL, position: Int, answer: (Result<Int, Error>) -> Void)] = []
 
     private func makeDictation() -> LiveDictation {
         LiveDictation(audio: audio, typer: text.makeTyper(), surroundings: .init(
             canGuess: { self.canGuess },
             guess: { self.asked.append(($0, $1, $2)) },
+            prepare: { self.prepared.append(($0, $1, $2)) },
             canBegin: { self.canBegin }
         ))
     }
 
     private let text = TypedText()
 
+    deinit {
+        // The last guess may be left without an answer.
+        asked.forEach { try? FileManager.default.removeItem(at: $0.wav) }
+        prepared.forEach { try? FileManager.default.removeItem(at: $0.wav) }
+    }
+
     private func answer(_ guess: String) async {
         let count = asked.count
         recorded += 8_000
         #expect(await eventually { self.asked.count == count + 1 })
         asked.last?.answer(.success(Guess(text: guess, language: "tr")))
+    }
+
+    /// The final text of what is long over is worked out while the user still speaks.
+    @Test func finalTextIsPreparedWhileTheRecordingGoesOn() async throws {
+        let dictation = makeDictation()
+        var answered = 0
+        // Without a pause a segment ends after 24 s.
+        func speak(until condition: @escaping () -> Bool) async {
+            #expect(await eventually {
+                if condition() { return true }
+                if self.asked.count > answered {
+                    answered = self.asked.count
+                    self.asked.last?.answer(.success(Guess(text: "bir", language: "tr")))
+                }
+                self.recorded += 8_000
+                return false
+            })
+        }
+        recorded = 10 * 16_000
+        await speak { self.prepared.count == 1 }
+        #expect(prepared[0].position == 0)
+        #expect(try Data(contentsOf: prepared[0].wav).count > 36 * 32_000)
+        // The guesses do not wait for it, and there is only one preparation at a time.
+        let count = asked.count
+        await speak { self.asked.count > count + 3 }
+        #expect(prepared.count == 1)
+        prepared[0].answer(.success(20 * 16_000))
+        #expect(!FileManager.default.fileExists(atPath: prepared[0].wav.path))
+        // The next one begins where the first one ended, once there is enough again.
+        await speak { self.prepared.count == 2 }
+        #expect(prepared[1].position == 20 * 16_000)
+        // Nothing was ready: again a little later.
+        let before = recorded
+        prepared[1].answer(.success(20 * 16_000))
+        await speak { self.prepared.count == 3 }
+        #expect(prepared[2].position == 20 * 16_000 && recorded >= before + 5 * 16_000)
+        // The server was started again and knows nothing of it: all over again.
+        prepared[2].answer(.success(0))
+        await speak { self.prepared.count == 4 }
+        #expect(prepared[3].position == 0)
+        #expect(try Data(contentsOf: prepared[3].wav).count > 70 * 32_000)
+        dictation.stopGuessing()
+    }
+
+    @Test func languageIsGivenOnOnlyIfItIsClear() async {
+        let dictation = makeDictation()
+        for (isClear, expected) in [(false, nil), (true, "en"), (false, "en")] as [(Bool, String?)] {
+            let count = asked.count
+            recorded += 8_000
+            #expect(await eventually { self.asked.count == count + 1 })
+            asked.last?.answer(.success(Guess(text: "a", language: "en", isClear: isClear)))
+            recorded += 8_000
+            #expect(await eventually { self.asked.count == count + 2 })
+            #expect(asked.last?.language == expected)
+            asked.last?.answer(.success(Guess(text: "a", language: "tr", isClear: false)))
+        }
+        dictation.stopGuessing()
     }
 
     @Test func oneGuessAtATimeAndItsFileIsDeleted() async throws {
@@ -172,6 +250,7 @@ final class LiveTypingTests {
     private var problems: [String] = []
     private var areKeysUp = true
     private var asked: [(Result<Guess, Error>) -> Void] = []
+    private var wavs: [URL] = []
     private var conditions = LiveConditions(
         isTurnedOn: true, isModelFree: true, hasAccess: true, isSecureInput: false, isOwnAppActive: false, isEarlierTextDone: false
     )
@@ -181,7 +260,7 @@ final class LiveTypingTests {
     ))
     private lazy var live = LiveTyping(inserter: inserter, surroundings: .init(
         conditions: { self.conditions }, audio: { self.audio }, makeTyper: { self.text.makeTyper() },
-        guess: { _, _, answer in self.asked.append(answer) }
+        guess: { wav, _, answer in self.wavs.append(wav); self.asked.append(answer) }
     ))
     private let wav = URL(filePath: "/nonexistent/a.wav")
 
@@ -191,6 +270,7 @@ final class LiveTypingTests {
     }
 
     deinit {
+        wavs.forEach { try? FileManager.default.removeItem(at: $0) }
         pasteboard.releaseGlobally()
     }
 
@@ -239,7 +319,7 @@ final class LiveTypingTests {
 
     @Test func withoutTheConditionsTheTextIsOnlyPasted() async throws {
         let good = conditions
-        for change in [{ $0.isTurnedOn = false }, { $0.isModelFree = false }] as [(inout LiveConditions) -> Void] {
+        for change in [{ $0.isTurnedOn = false }] as [(inout LiveConditions) -> Void] {
             conditions = good
             change(&conditions)
             live.recordingStarted()
@@ -251,8 +331,23 @@ final class LiveTypingTests {
             end(with: "metin")
             #expect(await eventually { self.pasted.count == count + 1 })
         }
-        #expect(pasted == ["metin ", "metin "])
+        #expect(pasted == ["metin "])
         #expect(text.value.isEmpty)
+    }
+
+    /// The recording before is still being transcribed: this one is typed live as soon as that is over.
+    @Test func recordingThatBeginsWhileTheModelIsBusyIsTypedLiveAfterwards() async throws {
+        conditions.isModelFree = false
+        live.recordingStarted()
+        audio.count = 32_000
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(asked.isEmpty)
+        conditions.isModelFree = true
+        await speak("bir iki")
+        #expect(await eventually { self.text.value == "bir iki" })
+        end(with: "Bir iki.")
+        #expect(await eventually { self.text.value == "Bir iki. " })
+        #expect(pasted.isEmpty)
     }
 
     @Test func pastesWhileTypingMayNotBegin() async throws {
@@ -327,6 +422,78 @@ final class LiveTypingTests {
         #expect(pasteboard.string(forType: .string) == "eski")
     }
 
+    // MARK: For the journal
+
+    private func events(_ journal: DictationJournal) throws -> [[String: Any]] {
+        try journal.lines().map { try #require(JSONSerialization.jsonObject(with: $0) as? [String: Any]) }
+    }
+
+    /// Everything of the dictation, and nothing else that is on the screen.
+    @Test func journalTellsTheDictationButNotTheScreen() async throws {
+        text.isScreenReadable = true
+        text.press(.text("SECRET of the user "))
+        var closed: DictationJournal?
+        let journal = DictationJournal(date: .now, details: [:]) { closed = $0 }
+        live.recordingStarted(journal: journal)
+        await speak("bir iki")
+        #expect(await eventually { self.text.value.hasSuffix("bir iki") })
+        live.expectText(of: wav, for: live.recordingEnded(), journal: journal)
+        live.textArrived("Bir iki üç.", of: wav) { live.insert("Bir iki üç.") }
+        #expect(await eventually { closed != nil })
+        let events = try events(journal), names = events.compactMap { $0["event"] as? String }
+        #expect(names.first == "start" && names.last == "result")
+        for name in ["target", "guess", "type", "delete", "final", "typing-ended"] { #expect(names.contains(name), "\(name)") }
+        #expect(events.last?["result"] as? String == "completed")
+        let target = try #require(events.first { $0["event"] as? String == "target" })
+        #expect(target["kind"] as? String == "terminal" && target["app"] as? String == "com.example.terminal")
+        let guess = try #require(events.first { $0["event"] as? String == "guess" })
+        #expect(guess["text"] as? String == "bir iki" && guess["from"] as? Double == 0 && (guess["to"] as? Double ?? 0) > 0)
+        let all = try journal.lines().map { String(decoding: $0, as: UTF8.self) }.joined()
+        #expect(!all.contains("SECRET") && !all.contains("user"))
+        // What was typed and deleted gives the text again.
+        var typed = ""
+        for event in events {
+            if event["event"] as? String == "type" { typed += event["text"] as? String ?? "" }
+            if event["event"] as? String == "delete" { typed.removeLast(event["count"] as? Int ?? 0) }
+        }
+        #expect(typed == "Bir iki üç. ")
+    }
+
+    @Test func journalIsClosedInEveryCase() async throws {
+        let cases: [(final: String?, isTurnedOn: Bool, mayPaste: Bool, result: String)] = [
+            ("metin", false, true, "pasted"), ("metin", false, false, "clipboard"), ("", false, true, "empty"), (nil, false, true, "not-transcribed"),
+        ]
+        for one in cases {
+            conditions.isTurnedOn = one.isTurnedOn
+            var closed: [DictationJournal] = []
+            let journal = DictationJournal(date: .now, details: [:]) { closed.append($0) }
+            live.recordingStarted(journal: journal)
+            live.expectText(of: wav, for: live.recordingEnded(), mayPaste: one.mayPaste, journal: journal)
+            if let final = one.final {
+                live.textArrived(final, of: wav) { if !final.isEmpty { live.insert(final) } }
+            } else {
+                live.forget(wav)
+            }
+            #expect(closed.count == 1)
+            #expect(try events(journal).last?["result"] as? String == one.result)
+        }
+    }
+
+    @Test func interruptedDictationTellsWhy() async throws {
+        var closed: DictationJournal?
+        let journal = DictationJournal(date: .now, details: [:]) { closed = $0 }
+        live.recordingStarted(journal: journal)
+        await speak("bir")
+        #expect(await eventually { self.text.value == "bir" })
+        text.click()
+        live.expectText(of: wav, for: live.recordingEnded(), journal: journal)
+        live.textArrived("bir iki", of: wav) { live.insert("bir iki") }
+        #expect(await eventually { closed != nil })
+        let ended = try #require(try events(journal).last { $0["event"] as? String == "typing-ended" })
+        #expect(ended["word"] as? String == "click")
+        #expect(try events(journal).last?["result"] as? String == "clipboard")
+    }
+
     /// The screen was locked: not one more letter, and the text on the clipboard.
     @Test func haltedTextIsLeftOnTheClipboard() async {
         inserter.onProblem = { self.problems.append($0) }
@@ -340,6 +507,75 @@ final class LiveTypingTests {
         text.releaseLetters()
         #expect(text.value == "me" && pasted.isEmpty)
         #expect(pasteboard.string(forType: .string) == "Merhaba.")
+    }
+
+    /// The user's Mac, 2026-12-25: a short press, a dictation 0.8 s later and another one 0.3 s after
+    /// it. In both the final text has another word more than 80 characters back.
+    /// With `isMisleading`, it has another text altogether: the guesses were in the wrong language.
+    @Test(arguments: [false, true], [false, true])
+    func dictationsInARowAreCompletedInPlace(isHandsFree: Bool, isMisleading: Bool) async {
+        text.isScreenReadable = true
+        inserter.onProblem = { self.problems.append($0) }
+        var machine = HotkeyStateMachine(), final = "", actions: [HotkeyAction] = []
+        func send(_ kind: ShortcutFilter.Kind, fn: Bool = true, isRepeat: Bool = false, at time: Double) {
+            let event: HotkeyEvent? = switch text.press(kind, 46, fn ? .maskSecondaryFn : [], isRepeat: isRepeat) {
+            case .pressed: .pressed(at: time)
+            case .released: .released(at: time)
+            case .modifierReleased: .modifierReleased(at: time)
+            default: nil
+            }
+            perform(event.map { machine.handle($0) } ?? [])
+        }
+        func perform(_ new: [HotkeyAction]) {
+            for action in new {
+                actions.append(action)
+                switch action {
+                case .start:
+                    audio.count = 0
+                    live.recordingStarted()
+                case .cancel: _ = live.recordingEnded()
+                case .finish: end(with: final)
+                default: break
+                }
+            }
+        }
+        send(.keyDown, at: 0)
+        send(.keyUp, at: 0.1)
+        perform(machine.handle(.tick(at: 0.46)))
+        #expect(actions == [.start, .cancel])
+
+        let rest = (10..<22).map { "sözcük\($0)" }.joined(separator: " ")
+        var expected = ""
+        for start in [1.2, 15.0] {
+            send(.keyDown, at: start)
+            if isHandsFree {
+                send(.modifiers, fn: false, at: start + 0.1)
+                send(.keyUp, fn: false, at: start + 0.12)
+                send(.modifiers, at: start + 0.2)
+                send(.keyDown, at: start + 0.25)
+                send(.keyUp, at: start + 0.35)
+            } else {
+                for index in 0..<20 { send(.keyDown, isRepeat: true, at: start + 0.5 + Double(index) / 30) }
+            }
+            let old = isMisleading ? "Now this video is done by the test and then the journal of the document, the document and the changes, sözcük21" : "Neko'nun " + rest
+            await speak(old)
+            #expect(await eventually { self.text.value.hasSuffix("sözcük21") })
+            final = "Reponun " + rest + " bitti."
+            if isHandsFree {
+                send(.keyDown, at: start + 10)
+                send(.keyUp, at: start + 10.1)
+            } else {
+                // fn first, as it often goes.
+                send(.modifiers, fn: false, at: start + 10)
+                send(.keyDown, fn: false, isRepeat: true, at: start + 10.03)
+                send(.keyUp, fn: false, at: start + 10.1)
+            }
+            expected += (isMisleading ? "Reponun " : "Neko'nun ") + rest + " bitti. "
+            #expect(await eventually { self.text.value == expected && !self.live.isActive })
+        }
+        #expect(actions.filter { $0 == .finish }.count == 2)
+        #expect(problems.isEmpty && pasted.isEmpty)
+        #expect(pasteboard.string(forType: .string) == "eski")
     }
 
     @Test func emptyFinalTextRemovesTheGuess() async {

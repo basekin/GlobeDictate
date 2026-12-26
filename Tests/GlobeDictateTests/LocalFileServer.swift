@@ -15,8 +15,8 @@ final class LocalFileServer: @unchecked Sendable {
         /// Sends one piece of this many bytes and then nothing more.
         case stall(after: Int)
         case status(Int)
-        /// Answers as usual, but after so many seconds.
-        case late(TimeInterval)
+        /// Answers as usual, but not before `release`.
+        case held
     }
 
     struct Request: Equatable {
@@ -32,6 +32,7 @@ final class LocalFileServer: @unchecked Sendable {
     private var heads: [String] = []
     private var extraHeaders = ""
     private var stalled: [NWConnection] = []
+    private var held: [() -> Void] = []
 
     /// `files` by the last part of their path.
     init(files: [String: Data]) throws {
@@ -66,6 +67,14 @@ final class LocalFileServer: @unchecked Sendable {
 
     /// For the next requests, one each; `.normal` after that.
     func behave(_ next: Behaviour...) { queue.sync { behaviours = next } }
+
+    /// Sends the answers that were held back.
+    func release() {
+        queue.sync {
+            held.forEach { $0() }
+            held = []
+        }
+    }
 
     func replace(_ name: String, with data: Data) { queue.sync { files[name] = data } }
 
@@ -107,10 +116,8 @@ final class LocalFileServer: @unchecked Sendable {
         }
         switch behaviour {
         case .normal: send(connection, status, body, headers)
-        case .late(let delay):
-            queue.asyncAfter(deadline: .now() + delay) { [self, status, body, headers] in
-                send(connection, status, body, headers)
-            }
+        case .held:
+            held.append { [self, status, body, headers] in send(connection, status, body, headers) }
         case .ignoreRanges: send(connection, "200 OK", file)
         case .loginPage: send(connection, "200 OK", Data("<html>Welcome</html>".utf8))
         case .endless: send(connection, "200 OK", file + file, saysLength: false)

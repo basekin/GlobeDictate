@@ -1,6 +1,7 @@
 import AppKit
 import Carbon
 import GlobeDictateCore
+import os
 
 enum TypedKey: Equatable {
     case text(String)
@@ -51,7 +52,7 @@ struct HotkeyWatch {
     var presses: () -> Int
     /// Presses of other keys, counted by the event tap. nil without one: then they are worked out
     /// from what the hardware reports, which for a key that the tap swallows is not documented.
-    var otherPresses: (() -> Int)?
+    var otherPresses: (() -> (all: Int, hidden: Int))?
 }
 
 /// Watches the real keyboard, mouse and focus, and sends keys. Its functions may be used on the
@@ -86,7 +87,12 @@ final class TypingSystem {
 
     /// A slow app must not hold up the text.
     private static let answerTimeout: Float = 0.05
+    /// More than a large window full of small letters.
+    private static let longestScreen = 40_000
     private static let modifierKeys = kVK_RightCommand...kVK_Function
+
+    /// Until this app quits.
+    private static let appsThatShowTexts = OSAllocatedUnfairLock(initialState: Set<pid_t>())
 
     private let calls: Calls
     private let hotkey: HotkeyWatch
@@ -106,7 +112,11 @@ final class TypingSystem {
             frontApp: { [calls] in calls.frontApp() },
             focus: { [self] in focus() }, target: { [self] in facts(of: $0)?.target },
             input: { [self] in input(earlier: $0) }, caret: { [self] in caret(in: $0, length: $1) },
-            post: { [self] in post($0) }
+            screen: { [self] in screen(of: $0) },
+            hasShownText: { app in Self.appsThatShowTexts.withLock { $0.contains(app) } },
+            didShowText: { app in Self.appsThatShowTexts.withLock { _ = $0.insert(app) } },
+            post: { [self] in post($0) },
+            bundleIdentifier: { [calls] in calls.bundleIdentifier($0) }
         )
     }
 
@@ -172,6 +182,20 @@ final class TypingSystem {
         return CaretReading(position: selection.location, selectedLength: selection.length, textBefore: text)
     }
 
+    /// The end of what a terminal shows; some add everything that has scrolled away.
+    private func screen(of focus: Focus) -> LiveTyper.Screen {
+        guard let element = focus.element else { return .untold }
+        switch calls.read(element, kAXNumberOfCharactersAttribute, nil) {
+        case .none: return .untold
+        case .noAnswer: return .noAnswer
+        case .value(let count):
+            // Something was typed, so an empty screen says nothing.
+            guard let count = count as? Int, count > 0 else { return .untold }
+            // The screen may have changed since; then this fails, and the next look will tell.
+            return text(before: count, length: Self.longestScreen, in: element).map(LiveTyper.Screen.text) ?? .noAnswer
+        }
+    }
+
     private func selection(of element: AXUIElement) -> CFRange? {
         guard case .value(let value) = calls.read(element, kAXSelectedTextRangeAttribute, nil),
               CFGetTypeID(value) == AXValueGetTypeID()
@@ -217,16 +241,19 @@ final class TypingSystem {
         }
         let clicks = calls.count(hardware, .leftMouseDown) &+ calls.count(hardware, .rightMouseDown)
             &+ calls.count(hardware, .otherMouseDown)
-        if let otherPresses = hotkey.otherPresses {
+        let scrolls = calls.count(hardware, .scrollWheel)
+        if let presses = hotkey.otherPresses?() {
             return InputSnapshot(
                 keyDowns: keyDowns, keyUps: 0, clicks: clicks, hotkeyPresses: 0, isHotkeyDown: false,
-                isOtherKeyDown: isOtherKeyDown, otherKeyPresses: otherPresses()
+                isOtherKeyDown: isOtherKeyDown, otherKeyPresses: presses.all,
+                hiddenKeyPresses: presses.hidden, scrolls: scrolls
             )
         }
         return InputSnapshot(
             keyDowns: keyDowns, keyUps: calls.count(hardware, .keyUp), clicks: clicks,
             hotkeyPresses: hotkey.presses(),
-            isHotkeyDown: calls.isKeyDown(hardware, CGKeyCode(hotkey.code)), isOtherKeyDown: isOtherKeyDown
+            isHotkeyDown: calls.isKeyDown(hardware, CGKeyCode(hotkey.code)), isOtherKeyDown: isOtherKeyDown,
+            scrolls: scrolls
         )
     }
 

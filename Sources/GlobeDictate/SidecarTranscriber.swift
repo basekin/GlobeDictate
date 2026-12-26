@@ -12,6 +12,8 @@ enum TranscriptionError: Error {
 struct Guess: Equatable {
     var text: String
     var language: String?
+    /// The language was heard clearly, so it is worth to be given on.
+    var isClear = false
 }
 
 /// Runs the Python transcription server and talks to it. Main thread only.
@@ -23,6 +25,8 @@ final class SidecarTranscriber {
         var python = SidecarRuntime.python
         var script = (Bundle.main.resourceURL ?? Bundle.main.bundleURL)
             .appending(path: "sidecar/whisper_server.py", directoryHint: .notDirectory)
+        /// Files that the script needs beside it.
+        var weights = ["silero_vad_16k.safetensors"]
         var readyTimeout = 120.0
         /// Added to the duration of the recording.
         var replyTimeout = 15.0
@@ -38,18 +42,31 @@ final class SidecarTranscriber {
     /// The last server started but ended before it was ready; the model's files may be damaged.
     private(set) var failedToLoad = false
 
+    private enum Kind: Equatable {
+        case final, guess
+        /// Works ahead for the final text, from this position on.
+        case preparation(from: Int)
+
+        func isSame(as other: Kind) -> Bool {
+            switch (self, other) {
+            case (.final, .final), (.guess, .guess), (.preparation, .preparation): true
+            default: false
+            }
+        }
+    }
+
     private struct Request {
         let id: Int
-        let isPartial: Bool
+        let kind: Kind
         let timeout: DispatchWorkItem
-        let completion: (Result<Guess, Error>) -> Void
+        let completion: (Result<TranscribeResponse, Error>) -> Void
     }
 
     private let configuration: Configuration
     private var process: SidecarProcess?
     private var isReady = false
-    /// Sent and not answered yet, oldest first: at most one partial and one final. The server
-    /// answers in order, so a final text waits for no more than the guess before it.
+    /// Sent and not answered yet, oldest first: at most one of each kind. The server answers in order, but
+    /// lets a guess in before a preparation; a final text waits for no more than the request before it.
     private var requests: [Request] = []
     private var lastID = 0
     private var readyTimeout: DispatchWorkItem?
@@ -112,26 +129,38 @@ final class SidecarTranscriber {
     /// Transcribes one 16 kHz mono 16-bit WAV. Call after `onReady`, one at a time.
     /// `completion` is called exactly once; deleting the file is up to the caller.
     func transcribe(_ wav: URL, completion: @escaping (Result<String, Error>) -> Void) {
-        send(wav, isPartial: false, language: nil) { completion($0.map(\.text)) }
+        send(wav, .final) { completion($0.map { $0.text ?? "" }) }
     }
 
     /// Like `transcribe`, for a guess at a recording that is still going on. May be followed by
     /// `transcribe` before it is answered.
     func guess(_ wav: URL, language: String?, completion: @escaping (Result<Guess, Error>) -> Void) {
-        send(wav, isPartial: true, language: language, completion: completion)
+        send(wav, .guess, language: language) {
+            completion($0.map { Guess(text: $0.text ?? "", language: $0.lang, isClear: $0.clear == true) })
+        }
+    }
+
+    /// Hands over what was recorded from `position` on, so that the final text has less to wait for. The
+    /// answer is where to begin the next time, the same position if there was no whole piece.
+    func prepare(_ wav: URL, from position: Int, completion: @escaping (Result<Int, Error>) -> Void) {
+        send(wav, .preparation(from: position)) { completion($0.map { $0.end ?? position }) }
     }
 
     private func send(
-        _ wav: URL, isPartial: Bool, language: String?, completion: @escaping (Result<Guess, Error>) -> Void
+        _ wav: URL, _ kind: Kind, language: String? = nil, completion: @escaping (Result<TranscribeResponse, Error>) -> Void
     ) {
-        guard let process, isReady, !requests.contains(where: { $0.isPartial == isPartial }) else {
+        guard let process, isReady, !requests.contains(where: { $0.kind.isSame(as: kind) }) else {
             completion(.failure(TranscriptionError.failed))
             return
         }
         lastID += 1
         let timeout = crash(after: configuration.replyTimeout + duration(of: wav), Text.sidecarNoReply())
-        requests.append(Request(id: lastID, isPartial: isPartial, timeout: timeout, completion: completion))
-        let request = TranscribeRequest(id: lastID, wav: wav.path, isPartial: isPartial, language: language)
+        requests.append(Request(id: lastID, kind: kind, timeout: timeout, completion: completion))
+        var position: Int?
+        if case .preparation(let from) = kind { position = from }
+        let request = TranscribeRequest(
+            id: lastID, wav: wav.path, isPartial: kind == .guess, language: language, prepareFrom: position
+        )
         do {
             try process.send(TranscriberCodec.encode(request))
         } catch {
@@ -151,8 +180,11 @@ final class SidecarTranscriber {
         guard files.isExecutableFile(atPath: configuration.python.path) else {
             throw LaunchError(reason: SidecarRuntime.missingPythonReason)
         }
-        guard files.fileExists(atPath: configuration.script.path) else {
-            throw LaunchError(reason: Text.sidecarScriptMissing())
+        // Said here, as a server that ends while loading is taken for one with a damaged model.
+        let script = configuration.script
+        let needed = [script] + configuration.weights.map { script.deletingLastPathComponent().appending(path: $0) }
+        for file in needed where !files.fileExists(atPath: file.path) {
+            throw LaunchError(reason: Text.sidecarFileMissing(file.lastPathComponent))
         }
     }
 
@@ -171,7 +203,9 @@ final class SidecarTranscriber {
             onReady()
         } else if !isReady {
             if let error = reply.error {
-                crash(Text.sidecarLoadFailed(error))
+                // Downloading the model again helps only if it is the model.
+                let isModel = !configuration.weights.contains { error.contains($0) }
+                crash(Text.sidecarLoadFailed(error), mayBeModel: isModel)
             } else {
                 Log.sidecar.error("unexpected reply before ready")
             }
@@ -186,22 +220,22 @@ final class SidecarTranscriber {
 
     private func finish(_ request: Request, with reply: TranscribeResponse) {
         request.timeout.cancel()
-        if let text = reply.text {
-            if !request.isPartial {
+        if reply.text != nil {
+            if request.kind == .final {
                 Log.sidecar.notice("transcribed in \(reply.ms ?? -1) ms, \(reply.lang ?? "?", privacy: .public)")
             }
-            request.completion(.success(Guess(text: text, language: reply.lang)))
+            request.completion(.success(reply))
         } else {
             Log.sidecar.error("reply with \(reply.error == nil ? "no text" : "an error", privacy: .public)")
             request.completion(.failure(TranscriptionError.failed))
         }
     }
 
-    private func crash(_ reason: String) {
+    private func crash(_ reason: String, mayBeModel: Bool = true) {
         Log.sidecar.error("crashed: \(reason, privacy: .public)")
         failureReason = reason
         // The identifier is 0 if there was nothing to launch.
-        failedToLoad = !isReady && (processIdentifier ?? 0) != 0
+        failedToLoad = mayBeModel && !isReady && (processIdentifier ?? 0) != 0
         stop()
         onCrash()
     }

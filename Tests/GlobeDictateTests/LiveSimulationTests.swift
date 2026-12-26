@@ -231,6 +231,7 @@ final class LiveSimulationTests {
         let dictation = live ? LiveDictation(audio: SpokenAudio(audio, since: start), typer: typer, surroundings: .init(
             canGuess: { true },
             guess: { run.guesses += 1; transcriber.guess($0, language: $1, completion: $2) },
+            prepare: { transcriber.prepare($0, from: $1, completion: $2) },
             canBegin: { true }
         )) : nil
 

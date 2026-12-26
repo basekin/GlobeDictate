@@ -46,7 +46,8 @@ plutil -convert xml1 -o "$APP/Contents/more.strings" "$REPO/Resources/sparkle/tr
 /usr/libexec/PlistBuddy -c "Merge $APP/Contents/more.strings" "$TURKISH" >/dev/null
 rm "$APP/Contents/more.strings"
 install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS/GlobeDictate" 2>/dev/null
-cp "$REPO"/sidecar/*.py "$APP/Contents/Resources/sidecar/"
+# The voice detector's weights come with their license.
+cp "$REPO"/sidecar/{*.py,silero_vad_16k.safetensors,silero_vad_LICENSE.txt} "$APP/Contents/Resources/sidecar/"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

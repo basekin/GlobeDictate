@@ -10,11 +10,15 @@ public struct InputSnapshot: Equatable, Sendable {
     public var isOtherKeyDown: Bool
     /// Counted by the event tap, which knows the hotkey from the other keys. 0 without a tap.
     public var otherKeyPresses: Int
+    /// The part of them that the tap may only have missed.
+    public var hiddenKeyPresses: Int
+    /// Turns of the wheel. No input by themselves, but some terminal programs move the caret.
+    public var scrolls: UInt32
 
     public init(
         keyDowns: UInt32, keyUps: UInt32, clicks: UInt32,
         hotkeyPresses: Int, isHotkeyDown: Bool, isOtherKeyDown: Bool = false,
-        otherKeyPresses: Int = 0
+        otherKeyPresses: Int = 0, hiddenKeyPresses: Int = 0, scrolls: UInt32 = 0
     ) {
         self.keyDowns = keyDowns
         self.keyUps = keyUps
@@ -23,15 +27,27 @@ public struct InputSnapshot: Equatable, Sendable {
         self.isHotkeyDown = isHotkeyDown
         self.isOtherKeyDown = isOtherKeyDown
         self.otherKeyPresses = otherKeyPresses
+        self.hiddenKeyPresses = hiddenKeyPresses
+        self.scrolls = scrolls
     }
+
+    public enum UserInput: Sendable {
+        case click, key
+        /// Nothing was seen, but a key may have been missed.
+        case hiddenKey
+    }
+
+    public func showsUserInput(since earlier: InputSnapshot) -> Bool { userInput(since: earlier) != nil }
 
     /// Whether the user clicked or used any key but the hotkey since `earlier`.
     /// Key presses alone prove nothing, as a held hotkey may repeat.
-    public func showsUserInput(since earlier: InputSnapshot) -> Bool {
-        if clicks != earlier.clicks || otherKeyPresses != earlier.otherKeyPresses { return true }
-        if isOtherKeyDown, keyDowns != earlier.keyDowns { return true }
+    public func userInput(since earlier: InputSnapshot) -> UserInput? {
+        if clicks != earlier.clicks { return .click }
+        let presses = otherKeyPresses - earlier.otherKeyPresses
+        if presses != 0 { return presses == hiddenKeyPresses - earlier.hiddenKeyPresses ? .hiddenKey : .key }
+        if isOtherKeyDown, keyDowns != earlier.keyDowns { return .key }
         let hotkeyUps = (earlier.isHotkeyDown ? 1 : 0) + hotkeyPresses - earlier.hotkeyPresses
             - (isHotkeyDown ? 1 : 0)
-        return Int(keyUps &- earlier.keyUps) > max(0, hotkeyUps)
+        return Int(keyUps &- earlier.keyUps) > max(0, hotkeyUps) ? .key : nil
     }
 }

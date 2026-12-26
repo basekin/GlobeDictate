@@ -229,17 +229,18 @@ private final class FakeUpdater: AppUpdater {
 @Suite(.serialized) final class SparkleCheckTests {
     private nonisolated static let id = "local.globedictate.unit-test-check"
     private let folder = FileManager.default.temporaryDirectory.appending(path: "updater-\(UUID().uuidString).app")
+    /// Sparkle's preferences, for this test alone. Sparkle notes the time of a check when it is over,
+    /// which can be after its test; in shared preferences the next test's check would not be due.
+    private var preferences: String { folder.path + "/preferences" }
     private let cookies = HTTPCookieStorage.shared
     private let policy = HTTPCookieStorage.shared.cookieAcceptPolicy
 
     init() {
         _ = NSApplication.shared
-        UserDefaults.standard.removePersistentDomain(forName: Self.id)
     }
 
     deinit {
         cookies.cookieAcceptPolicy = policy
-        UserDefaults.standard.removePersistentDomain(forName: Self.id)
         try? FileManager.default.removeItem(at: folder)
     }
 
@@ -249,7 +250,7 @@ private final class FakeUpdater: AppUpdater {
         let plist: [String: Any] = [
             "CFBundleIdentifier": Self.id, "CFBundleVersion": "0.0.1", "CFBundleShortVersionString": "0.0.1",
             "CFBundlePackageType": "APPL", "SUFeedURL": feed.appending(path: "appcast.xml").absoluteString,
-            "SUEnableAutomaticChecks": true, "SUAllowsAutomaticUpdates": false,
+            "SUEnableAutomaticChecks": true, "SUAllowsAutomaticUpdates": false, "SUDefaultsDomain": preferences,
             "SUPublicEDKey": Data(repeating: 1, count: 32).base64EncodedString(),
         ]
         (plist as NSDictionary).write(to: contents.appending(path: "Info.plist"), atomically: true)
@@ -323,24 +324,62 @@ private final class FakeUpdater: AppUpdater {
         #expect(await eventually { updater.availableVersion == nil })
     }
 
+    /// Counts the checks for the user. At any other moment Sparkle would ignore them.
+    private func countChecks(of updater: SparkleUpdater) -> () -> Int {
+        var shown = 0
+        updater.checkInWindow = { [unowned updater] in
+            #expect(updater.updater.canCheckForUpdates && !updater.updater.sessionInProgress)
+            shown += 1
+        }
+        return { shown }
+    }
+
     /// The click comes while the daily check still runs.
     @Test func clickDuringACheckIsNotLost() async throws {
         let server = try LocalFileServer(files: ["appcast.xml": feed("0.0.6")])
         let updater = try makeUpdater(feed: await server.start())
         defer { server.stop() }
-        server.behave(.late(0.5))
-        var shown = 0
-        updater.checkInWindow = { shown += 1 }
+        server.behave(.held)
+        let shown = countChecks(of: updater)
         updater.start()
-        #expect(await eventually { !updater.updater.canCheckForUpdates })
+        #expect(await eventually { server.requestHeads.count == 1 })
+        #expect(!updater.updater.canCheckForUpdates)
         updater.check()
         #expect(updater.notice == Text.updateChecking())
-        #expect(shown == 0)
-        #expect(await eventually { shown == 1 })
-        #expect(server.requestHeads.count == 1)
+        #expect(shown() == 0)
+        server.release()
+        #expect(await eventually { shown() == 1 })
+        #expect(updater.availableVersion == "0.0.6")
         #expect(updater.notice == nil)
-        try await Task.sleep(for: .seconds(0.3))
-        #expect(shown == 1)
+        #expect(await eventually { !updater.updater.sessionInProgress })
+        #expect(shown() == 1)
+        #expect(server.requestHeads.count == 1)
+    }
+
+    /// The click comes just when Sparkle closes itself to it, to find out whether a check is due.
+    @Test(arguments: [true, false]) func clickWhileSparkleGetsReadyIsNotLost(isCheckDue: Bool) async throws {
+        let server = try LocalFileServer(files: ["appcast.xml": feed("0.0.6")])
+        let updater = try makeUpdater(feed: await server.start())
+        defer { server.stop() }
+        if !isCheckDue { UserDefaults(suiteName: preferences)?.set(Date.now, forKey: "SULastCheckTime") }
+        let shown = countChecks(of: updater)
+        updater.start()
+        var clicks = 0
+        let click = updater.updater.observe(\.canCheckForUpdates) { _, _ in
+            MainActor.assumeIsolated {
+                guard clicks == 0, !updater.updater.canCheckForUpdates else { return }
+                clicks += 1
+                updater.check()
+                #expect(updater.notice == Text.updateChecking())
+            }
+        }
+        #expect(await eventually { shown() == 1 })
+        click.invalidate()
+        #expect(clicks == 1)
+        #expect(updater.notice == nil)
+        #expect(server.requestHeads.count == (isCheckDue ? 1 : 0))
+        #expect(await eventually { !updater.updater.sessionInProgress })
+        #expect(shown() == 1)
     }
 }
 
@@ -377,9 +416,13 @@ struct SparkleTextTests {
 }
 
 struct AppFolderTests {
-    @Test func onlyTestBuildsHaveTheirOwnFolder() {
+    /// Tests and other programs without the app's identifier must not touch the app's files.
+    @Test func onlyTheAppHasTheAppsFolder() {
         #expect(AppFolder.name(of: "local.globedictate") == "GlobeDictate")
-        #expect(AppFolder.name(of: nil) == "GlobeDictate")
+        #expect(AppFolder.name(of: nil) == "GlobeDictate-unbundled")
+        #expect(AppFolder.name(of: "com.apple.dt.xctest.tool") == "GlobeDictate-unbundled")
+        #expect(AppFolder.name == "GlobeDictate-unbundled")
+        #expect(!TemporaryRecordings.folder.path.hasSuffix("/GlobeDictate"))
         #expect(AppFolder.name(of: "local.globedictate.test") == "local.globedictate.test")
     }
 }

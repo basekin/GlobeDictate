@@ -123,7 +123,7 @@ final class TapMonitorTests {
         #expect(!monitor.areKeysUp || flags.isEmpty)
         #expect(await send(keyEvent(m, false), keyEvent(m, true, []), keyEvent(m, false, [])) == [true, false, false])
         #expect(kinds.prefix(2) == ["pressed", "released"])
-        #expect(monitor.watch.otherPresses?() == 1)
+        #expect(monitor.watch.otherPresses?().all == 1)
     }
 
     @Test func ownKeysPassAndDoNotCount() async throws {
@@ -133,7 +133,7 @@ final class TapMonitorTests {
         own.setIntegerValueField(.eventSourceUnixProcessID, value: Int64(getpid()))
         #expect(await send(own) == [false])
         #expect(events.isEmpty)
-        #expect(monitor.watch.otherPresses?() == 0)
+        #expect(monitor.watch.otherPresses?().all == 0)
     }
 
     @Test func missingAccessIsReportedAndNoticedLater() throws {
@@ -191,9 +191,9 @@ final class TapMonitorTests {
         monitor.needsTicks = { true }
         _ = await send(keyEvent(m, true), keyEvent(m, false))
         let watch = monitor.watch
-        #expect(watch.otherPresses?() == 0)
+        #expect(watch.otherPresses?().all == 0)
         isSecure = true
-        #expect(await eventually { watch.otherPresses?() != 0 })
+        #expect(await eventually { watch.otherPresses?().all != 0 })
         monitor.needsTicks = { false }
     }
 

@@ -73,10 +73,21 @@ func editDeletesOnlyTheDifferentTail(from: String, to: String, deletions: Int, i
 private let long = (10..<23).map { "sözcük\($0)" }.joined(separator: " ")
 
 @Test func finalTextNeverRewritesALotOfTheScreen() {
-    // Another word at the start: what is on the screen stays, the full text goes to the clipboard.
-    #expect(plan(typed: "bir " + long).ending(with: "on " + long, placeIsUnchanged: true) == .leaveOnClipboard)
+    // Another text altogether is replaced, which needs a closer look before.
+    let other = "Bambaşka bir metin, neredeyse o kadar uzun: hiçbir kelimesi aynı değil."
+    #expect(plan(typed: "bir " + long).ending(with: other, placeIsUnchanged: true)
+        == .rewrite(TextEdit(deletions: ("bir " + long).count, insertion: other + " ")))
     #expect(plan(typed: "bir " + long).edit(toward: "on " + long) == nil)
     #expect(plan(typed: long).ending(with: "", placeIsUnchanged: true) == .done)
+    #expect(plan(typed: long).ending(with: "sözcük10", placeIsUnchanged: true) == .keepLonger)
+    #expect(plan(typed: long + long).ending(with: "Başka bir şey söylendi.", placeIsUnchanged: true) == .keepLonger)
+    // Whisper dropped a passage of a long text, but the rest is the same.
+    let speech = (0..<60).map { "söz\($0)" }, cut = Array(speech[..<30] + speech[50...])
+    #expect(plan(typed: speech.joined(separator: " ")).ending(with: cut.joined(separator: " "), placeIsUnchanged: true) == .keepLonger)
+    // The wrong language may need more letters than the right text.
+    let wrong = (0..<60).map { "document\($0)" }.joined(separator: " "), right = (0..<60).map { "belge\($0)" }.joined(separator: " ")
+    #expect(wrong.count - right.count > LiveTypingPlan.maxDeletions)
+    guard case .rewrite = plan(typed: wrong).ending(with: right, placeIsUnchanged: true) else { Issue.record("kept"); return }
     for final in ["Bir, " + long + " son.", "on " + long, "bir", long] {
         if case .edit(let edit) = plan(typed: "bir " + long).ending(with: final, placeIsUnchanged: true) {
             #expect(edit.deletions <= LiveTypingPlan.maxDeletions)
@@ -92,6 +103,94 @@ private let long = (10..<23).map { "sözcük\($0)" }.joined(separator: " ")
     }
     apply(edit, to: &changed)
     #expect(changed.typed == "bir " + long + " son. ")
+}
+
+/// What the typed text becomes, nil if it is left alone and the final text goes to the clipboard.
+private func ended(_ typed: String, _ final: String) -> String? {
+    var changed = plan(typed: typed)
+    guard case .edit(let edit) = changed.ending(with: final, placeIsUnchanged: true) else { return nil }
+    #expect(edit.deletions <= LiveTypingPlan.maxDeletions)
+    apply(edit, to: &changed)
+    return changed.typed
+}
+
+@Test func farWordStaysAsTypedAndTheEndIsCompleted() {
+    #expect(ended("bir " + long, "on " + long + " son.") == "bir " + long + " son. ")
+    // One word heard as two, and two as one.
+    #expect(ended("yaşay " + long + " sonr", "ya şey " + long + " sonra") == "yaşay " + long + " sonra ")
+    #expect(ended("ya şey " + long + " sonr", "yaşay " + long + " sonra") == "ya şey " + long + " sonra ")
+    // What can be reached is corrected.
+    let words = long.split(separator: " ").map(String.init)
+    let typed = (["bir"] + words[..<10] + ["yanlış"] + words[10...]).joined(separator: " ")
+    #expect(ended(typed, "on " + long) == "bir " + long + " ")
+}
+
+@Test func realTextsAreCompletedInPlace() {
+    #expect(ended(
+        "Yaşay diyecesin, bu uygulama bazen çalışıyor, bazen çalışmıyor. Neden öyle oluyor bir bakar mısın",
+        "Ya şey diyeceksin, bu uygulama bazen çalışıyor bazen çalışmıyor. Neden öyle oluyor bir bakar mısın? Sonra bana ne olduğunu kısaca anlat."
+    ) == "Yaşay diyecesin, bu uygulama bazen çalışıyor bazen çalışmıyor. Neden öyle oluyor bir bakar mısın? Sonra bana ne olduğunu kısaca anlat. ")
+}
+
+/// Better on the clipboard than wrong or incomplete in the app.
+@Test func misleadingBeginningIsNotKept() {
+    // A sentence that the final text has and the screen has not, the other way round, and another one.
+    let missing = "önce bana sor sonra yap "
+    for (typed, final) in [
+        ("bir " + long, "bir " + missing + long + " son"), ("bir " + missing + long, "bir " + long + " son"),
+        ("bir " + missing + long, "bir sakın hiçbir şeye dokunma lütfen " + long),
+    ] {
+        #expect(ended(typed, final) == nil)
+        #expect(rewritten(typed, final)?.text == final + " ")
+    }
+    // Every other word is another one.
+    let words = (0..<24).map { "kelime\($0)" }
+    let other = words.enumerated().map { $0.offset % 2 == 0 && $0.offset < 20 ? "x\($0.offset)" : $0.element }
+    #expect(ended(words.joined(separator: " "), other.joined(separator: " ")) == nil)
+    #expect(rewritten(words.joined(separator: " "), other.joined(separator: " "))?.text == other.joined(separator: " ") + " ")
+}
+
+/// What a long deletion makes of the typed text, and how much of it stays.
+private func rewritten(_ typed: String, _ final: String) -> (text: String, kept: Int)? {
+    var changed = plan(typed: typed)
+    guard case .rewrite(let edit) = changed.ending(with: final, placeIsUnchanged: true) else { return nil }
+    #expect(edit.deletions > LiveTypingPlan.maxDeletions && edit.deletions <= typed.count)
+    apply(edit, to: &changed)
+    return (changed.typed, typed.count - edit.deletions)
+}
+
+/// Only back to the place where the texts part, not everything.
+@Test func rewritingBeginsWhereThePassageIsMissing() {
+    let first = (30..<60).map { "önce\($0)" }.joined(separator: " ")
+    let result = rewritten(first + " " + long, first + " önce bana sor sonra yap " + long)
+    #expect(result?.text == first + " önce bana sor sonra yap " + long + " ")
+    #expect((result?.kept ?? 0) >= first.count)
+    // A wrong word before that place may stay, as at any other end.
+    #expect(rewritten("bir " + first + " " + long, "on " + first + " önce bana sor sonra yap " + long)?.text
+        == "bir " + first + " önce bana sor sonra yap " + long + " ")
+}
+
+@Test func anotherLanguageIsReplacedAltogether() {
+    let english = "Now, the test of this report is done, then the journal of the document, the document document, and the document. You can see the changes."
+    let final = "Şimdi bu reponun içindeki testleri çalıştır. Sonra commit at ama push etme."
+    #expect(rewritten(english, final)?.text == final + " ")
+    #expect(rewritten(english, final)?.kept == 0)
+}
+
+@Test func afterAStopOrInAnotherPlaceNothingIsRewritten() {
+    #expect(plan(typed: "bir " + long).ending(with: "on iki", placeIsUnchanged: false) == .leaveOnClipboard)
+    var stopped = plan(typed: "bir " + long)
+    stopped.stop()
+    #expect(stopped.ending(with: "on iki", placeIsUnchanged: true) == .leaveOnClipboard)
+    stopped.resume()
+    #expect(stopped.ending(with: "on " + long + " son", placeIsUnchanged: true) != .leaveOnClipboard)
+}
+
+@Test func farWordAfterAStopStillMeansTheClipboard() {
+    var stopped = plan(typed: "bir " + long)
+    stopped.stop()
+    #expect(stopped.ending(with: "on " + long + " son", placeIsUnchanged: true) == .leaveOnClipboard)
+    #expect(plan(typed: "bir " + long).ending(with: "on " + long + " son", placeIsUnchanged: false) == .leaveOnClipboard)
 }
 
 @Test func completeTextIsNotRepeatedOnTheClipboard() {

@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.0.6 (2026-12-26)
+
+- **Your text stays where you are typing.** Long dictations are now completed in place. They end up on the clipboard far less often, mainly when you type, click or switch apps before they are finished.
+- **Live typing keeps going.** It no longer stops in the middle of a long sentence because an earlier word changed.
+- **No more words from noise.** Air conditioning, fans, car horns or silence no longer make the app type words nobody said. People talking near you can still be picked up.
+- **Faster endings.** The final text is prepared while you speak. A dictation of three and a half minutes that took 17 seconds to finish now takes about one.
+- **Better with two languages.** The language is checked again after every pause, so a hum no longer switches a whole dictation to English, and you can change between Turkish and English along the way.
+- **Less memory.** The app now uses about 2 GB while waiting instead of up to 4.6 GB after long dictations.
+- **Safer corrections in terminals.** Before correcting the end of a dictation, the app looks at the screen, if the terminal allows it, to make sure it deletes only its own letters.
+
 ## v0.0.5 (2026-12-25)
 
 - **Updates from inside the app.** When there is a new version, a small dot appears on the menu bar icon and the menu offers the update. Nothing is downloaded or installed until you click.

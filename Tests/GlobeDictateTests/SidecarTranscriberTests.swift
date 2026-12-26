@@ -31,7 +31,7 @@ final class SidecarTranscriberTests {
         let transcriber = SidecarTranscriber(
             model: "test/model",
             configuration: .init(
-                python: server, script: server, readyTimeout: readyTimeout, replyTimeout: replyTimeout
+                python: server, script: server, weights: [], readyTimeout: readyTimeout, replyTimeout: replyTimeout
             )
         )
         transcriber.onReady = { self.readyCount += 1 }
@@ -95,6 +95,35 @@ final class SidecarTranscriberTests {
         var guess: Guess?
         t.guess(wav, language: nil) { guess = try? $0.get() }
         #expect(await eventually { guess == Guess(text: "yeni", language: "en") })
+        #expect(crashCount == 0)
+        t.stop()
+    }
+
+    @Test func preparationNamesItsPositionAndTellsHowFarItCame() async throws {
+        let t = try makeTranscriber("""
+            \(Self.ready)
+            read first
+            [[ "$first" == *'"prepare":320000'* && "$first" != *partial* ]] || exit 1
+            echo '{"id": 1, "text": "", "lang": null, "ms": 5, "end": 640000}'
+            read second
+            read guess
+            echo '{"id": 3, "text": "bir", "lang": "tr", "ms": 5}'
+            sleep 0.2
+            echo '{"id": 2, "error": "bad"}'
+            cat >/dev/null
+            """)
+        t.start()
+        #expect(await eventually { self.readyCount == 1 })
+        var ends: [Int?] = []
+        t.prepare(wav, from: 320_000) { ends.append(try? $0.get()) }
+        t.prepare(wav, from: 320_000) { ends.append(try? $0.get()) }  // refused, one at a time
+        #expect(await eventually { ends == [nil, 640_000] })
+        // A guess may be asked for meanwhile.
+        var guess: Guess?
+        t.prepare(wav, from: 640_000) { ends.append(try? $0.get()) }
+        t.guess(wav, language: nil) { guess = try? $0.get() }
+        #expect(await eventually { guess?.text == "bir" && ends.count == 2 })
+        #expect(await eventually { ends == [nil, 640_000, nil] })
         #expect(crashCount == 0)
         t.stop()
     }
@@ -167,6 +196,34 @@ final class SidecarTranscriberTests {
         t.onCrash = { self.crashCount += 1 }
         t.start()
         #expect(await eventually { self.crashCount == 1 })
+    }
+
+    /// Not a damaged model: downloading that again would not help.
+    @Test func missingVoiceDetectorIsNamedAndNothingIsStarted() async throws {
+        let script = folder.appending(path: "server.sh")
+        try Data(Self.ready.utf8).write(to: script)
+        let t = SidecarTranscriber(model: "m", configuration: .init(python: URL(filePath: "/bin/bash"), script: script))
+        t.onCrash = { self.crashCount += 1 }
+        t.start()
+        #expect(await eventually { self.crashCount == 1 })
+        #expect(t.failureReason?.contains("silero_vad_16k.safetensors") == true)
+        #expect(!t.failedToLoad)
+    }
+
+    /// The same if it is there but damaged, which only the server notices.
+    @Test func damagedVoiceDetectorIsNoDamagedModel() async throws {
+        let script = folder.appending(path: "server.sh")
+        try Data(#"echo '{"error": "ValueError: silero_vad_16k.safetensors is damaged"}'; exit 1"#.utf8).write(to: script)
+        try Data().write(to: folder.appending(path: "silero_vad_16k.safetensors"))
+        let python = folder.appending(path: "python")
+        try Data("#!/bin/bash\nexec /bin/bash \"$3\"\n".utf8).write(to: python)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: python.path)
+        let t = SidecarTranscriber(model: "m", configuration: .init(python: python, script: script))
+        t.onCrash = { self.crashCount += 1 }
+        t.start()
+        #expect(await eventually { self.crashCount == 1 })
+        #expect(t.failureReason?.contains("silero_vad_16k.safetensors") == true)
+        #expect(!t.failedToLoad)
     }
 
     @Test func crashDuringRequestInterruptsItBeforeReporting() async throws {

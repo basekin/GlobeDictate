@@ -33,6 +33,7 @@ Private, on-device dictation for the Mac, with a globe that moves with your voic
 - **Your own shortcut.** Change it from the menu.
 - **Updates in one click.** The menu tells you when there is a new version.
 - **Types while you speak.** Words appear letter by letter and are corrected as more is heard.
+- **Ignores background noise.** Fans, air conditioning or car horns do not turn into words.
 - **Private.** Speech recognition runs on your Mac. Audio and text are never sent anywhere.
 - **Turkish and English.** The spoken language is detected automatically.
 - **Careful with your work.** If you type, click or switch apps, live typing stops at once and the full text goes to the clipboard.
@@ -40,7 +41,7 @@ Private, on-device dictation for the Mac, with a globe that moves with your voic
 
 ## Install
 
-**Requirements:** a Mac with Apple silicon (M1 or later), macOS 14 or later, about 2.5 GB of free disk space. Globe Dictate uses about 2.8 GB of memory while running. Intel Macs are not supported.
+**Requirements:** a Mac with Apple silicon (M1 or later), macOS 14 or later, about 2.5 GB of free disk space. Globe Dictate uses about 2 GB of memory while waiting and up to 3.5 GB while you speak. Intel Macs are not supported.
 
 1. Download `GlobeDictate-<version>-mac-arm64.dmg` from the [latest release](https://github.com/basekin/GlobeDictate/releases/latest), open it and drag **GlobeDictate** to **Applications**.
 2. Open it from Applications. The app is not notarized by Apple yet, so macOS blocks the first launch. Allow it once:
@@ -79,7 +80,10 @@ Turn live typing off with **Type while speaking** in the menu.
 - Shortcuts with <kbd>fn</kbd> do not work in password fields, and most keyboards not made by Apple do not send <kbd>fn</kbd> to the Mac. Choose another shortcut there.
 - If releasing <kbd>fn</kbd> opens the emoji picker or switches the input source, set **System Settings > Keyboard > Press 🌐 key to** to **Do Nothing**.
 - Do not dictate into single-key screens such as y/n prompts or Vim's normal mode. Letters act as commands there.
-- Mixing Turkish and English in one sentence may not work reliably.
+- The language is detected between pauses. Single English words in a Turkish sentence are fine. If you switch languages, pause briefly first; the first words may appear in the old language and are corrected about 2 seconds later.
+- Other languages are not supported yet. Speech in them comes out as Turkish or English text.
+- Background noise is ignored, but other people talking near you may be typed as well.
+- If the beginning of a long dictation was misheard, the app deletes its own text at the end and types it again. This can take a few seconds.
 
 ## Privacy
 
@@ -88,7 +92,16 @@ The app goes online for two things only:
 - **The speech model**, when you click **Download model**.
 - **Updates.** Once a day it asks GitHub whether there is a new version. The request holds no identifier, no cookie and nothing about you or your dictations. As with any web request, GitHub sees your IP address. Switch it off with **Check for updates automatically** in the menu.
 
-Speech recognition runs offline. Transcripts are never written to the log.
+Speech recognition runs offline. Transcripts are never written to the log, and recordings are deleted as soon as they are transcribed.
+
+**For debugging only**, you can keep your own dictations on your Mac. This is off by default and can only be switched on by hand:
+
+```sh
+defaults write local.globedictate KeepRecordings -bool true   # on
+defaults delete local.globedictate KeepRecordings             # off
+```
+
+While it is on, the audio and text of each dictation are stored in `~/Library/Application Support/GlobeDictate/recordings`. They never leave your Mac and are deleted after 7 days, or earlier above 500 MB. Delete the folder to remove them at once.
 
 To notice a shortcut with <kbd>fn</kbd>, the app sees key presses while it runs. It reacts only to its own shortcut and never stores or logs keys.
 

@@ -10,6 +10,8 @@ final class LiveDictation {
         /// The model is free for this recording.
         var canGuess: () -> Bool
         var guess: (URL, _ language: String?, @escaping (Result<Guess, Error>) -> Void) -> Void
+        /// Works ahead for the final text; see `SidecarTranscriber.prepare`.
+        var prepare: (URL, _ position: Int, @escaping (Result<Int, Error>) -> Void) -> Void = { $2(.success($1)) }
         /// Typing may begin now. Not asked again once it has.
         var canBegin: () -> Bool
     }
@@ -20,6 +22,10 @@ final class LiveDictation {
         var segment: [Float] = []
         var segmentStart = 0
         var isAsking = false
+        /// Up to where the final text is prepared, and what has to be heard before the next try.
+        var isPreparing = false
+        var prepared = 0
+        var nextPreparation = LiveDictation.preparation
 
         mutating func hear(_ samples: [Float]) {
             schedule.hear(samples)
@@ -36,9 +42,14 @@ final class LiveDictation {
     /// Letters are spread over at least this time, however quick the guesses are.
     private static let shortestFlow = 0.1
 
+    /// A piece of the final text has up to 27 s, and ends for certain once some more was heard.
+    private static let preparation = 36 * 16_000
+    private static let preparationRetry = 5 * 16_000
+
     private let surroundings: Surroundings
     private let typer: LiveTyper
     private let audio: RecordedAudio
+    private let journal: DictationJournal?
     private let queue = DispatchQueue(label: "local.globedictate.guesses", qos: .userInitiated)
     private let timer: DispatchSourceTimer
     private let isOver = OSAllocatedUnfairLock(initialState: false)
@@ -48,7 +59,9 @@ final class LiveDictation {
     private var language = SteadyLanguage()
     private var hasBegun = false
 
-    init(audio: RecordedAudio, typer: LiveTyper, surroundings: Surroundings) {
+    init(audio: RecordedAudio, typer: LiveTyper, journal: DictationJournal? = nil, surroundings: Surroundings) {
+        self.journal = journal
+        typer.journal = journal
         self.audio = audio
         self.typer = typer
         self.surroundings = surroundings
@@ -116,24 +129,84 @@ final class LiveDictation {
             let isSettled = hearing.schedule.start == request.samples.upperBound
             hearing.forgetTheSettled()
             DispatchQueue.main.async { self.show(request, guess, isSettled: isSettled, next: cost) }
+            prepareIfDue()
             // Speech that came in the meantime need not wait for the timer.
             askIfDue()
         }
     }
 
+    /// On the queue. The guesses go on meanwhile, and the server answers them first.
+    private func prepareIfDue() {
+        guard !hearing.isPreparing, hearing.schedule.heard >= hearing.nextPreparation else { return }
+        let position = hearing.prepared
+        let samples = audio.samples(from: position)
+        hearing.isPreparing = true
+        let wav = try? TemporaryRecordings.write(samples)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let wav, !isOver.withLock({ $0 }), surroundings.canGuess() else {
+                wav.map(TemporaryRecordings.delete)
+                self?.prepared(upTo: position)
+                return
+            }
+            let sent = ContinuousClock.now
+            surroundings.prepare(wav, position) { [weak self] result in
+                TemporaryRecordings.delete(wav)
+                // Without it the final text only takes longer.
+                let end = (try? result.get()) ?? position
+                self?.journal?.add("preparation", [
+                    "from": Double(position) / 16_000, "to": Double(position + samples.count) / 16_000,
+                    "end": Double(end) / 16_000, "cost": (ContinuousClock.now - sent) / .seconds(1),
+                ])
+                self?.prepared(upTo: end)
+            }
+        }
+    }
+
+    /// 0 after a restart of the server, which then needs the recording from its beginning.
+    private func prepared(upTo position: Int) {
+        queue.async { [self] in
+            let isLater = position > hearing.prepared
+            hearing.prepared = position
+            hearing.nextPreparation = isLater ? position + Self.preparation : hearing.schedule.heard + Self.preparationRetry
+            hearing.isPreparing = false
+        }
+    }
+
     /// `next`: when the next guess is expected.
     private func show(_ request: PartialSchedule.Request, _ guess: Guess?, isSettled: Bool, next: TimeInterval) {
+        note(request, guess, isSettled: isSettled, cost: next)
         guard !isOver.withLock({ $0 }) else { return }
         if let guess, !guess.text.isEmpty, let spoken = guess.language {
-            language.heard(spoken, samples: request.samples.count)
+            language.heard(spoken, isClear: guess.isClear)
         }
         switch request.purpose {
-        case .guess(let inPause): transcript.add(guess?.text ?? "", inPause: inPause)
+        case .guess(let inPause):
+            transcript.add(guess?.text ?? "", inPause: inPause)
+            if let journal, let held = transcript.held { journal.held(held.reason.rawValue, behind: held.behind) }
         case .settle(let atPause): if isSettled { transcript.settle(guess?.text ?? "", atPause: atPause) }
         }
         guard hasBegun || surroundings.canBegin(), !transcript.text.isEmpty else { return }
         hasBegun = true
         typer.update(to: transcript.text, within: max(next, Self.shortestFlow))
+    }
+
+    /// `to`, `from` and `cost` in seconds. A cut ends a segment there; without `accepted` it is asked again.
+    private func note(_ request: PartialSchedule.Request, _ guess: Guess?, isSettled: Bool, cost: TimeInterval) {
+        guard let journal else { return }
+        let from = Double(request.samples.lowerBound) / 16_000, to = Double(request.samples.upperBound) / 16_000
+        guard guess?.text != PartialSchedule.nobodySpeaks else { return journal.nobodySpoke(from: from, to: to) }
+        var fields: [String: Any] = ["from": from, "to": to, "cost": cost]
+        if let guess { fields["text"] = guess.text }
+        if let language = guess?.language { fields["language"] = language }
+        switch request.purpose {
+        case .guess(let inPause):
+            fields["in-pause"] = inPause
+            journal.add("guess", fields)
+        case .settle(let atPause):
+            fields["at-pause"] = atPause
+            fields["accepted"] = isSettled
+            journal.add("cut", fields)
+        }
     }
 }
 

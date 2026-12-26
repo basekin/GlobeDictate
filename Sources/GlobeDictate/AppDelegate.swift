@@ -47,8 +47,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         makeTyper: { [hotkeyMonitor] in
             LiveTyper(system: TypingSystem(hotkey: hotkeyMonitor.watch).typerSystem)
         },
-        guess: { [transcriber] in transcriber.guess($0, language: $1, completion: $2) }
+        guess: { [transcriber] in transcriber.guess($0, language: $1, completion: $2) },
+        prepare: { [transcriber] in transcriber.prepare($0, from: $1, completion: $2) },
+        frontApp: { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
     ))
+
+    private let keeper = DictationKeeper()
+    /// Of the recording under way; nil unless the user has switched keeping on by hand.
+    private var journal: DictationJournal?
 
     private var hotkeyProblem: String?
     /// The last thing that went wrong with a dictation; cleared when the next one starts.
@@ -62,6 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         TemporaryRecordings.deleteAll()
+        keeper.cleanUp()
         dictationProblem = MessageAfterRestart.take()
         quitCleanlyOnTerminationSignal()
         connect()
@@ -131,6 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         liveTyping.quit()
         if restartGate.isReleased { MessageAfterRestart.leave(dictationProblem) }
         TemporaryRecordings.deleteAll()
+        keeper.finish()
         Log.app.notice("quit")
     }
 
@@ -252,8 +260,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if !machine.isRecording { overlay.think() }
             effects.forEach(run)
             if case .error = machine.state, recorder.isRecording {
-                recorder.discard()
+                // Nothing will become of it, but a kept dictation needs its sound.
+                if journal != nil { journal?.audio = recorder.stop(atOnce: true) } else { recorder.discard() }
                 _ = liveTyping.recordingEnded()
+                closeJournal("lost")
                 reportLostDictation()
             }
         }
@@ -263,6 +273,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if machine.state != previous {
             Log.app.notice("state: \(String(describing: self.machine.state), privacy: .public)")
         }
+        if machine.state != previous, !machine.isWorking { keeper.dictationEnded() }
         updateActivity()
         updateStatus()
     }
@@ -375,7 +386,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         dictationProblem = nil
         do {
             try recorder.start()
-            liveTyping.recordingStarted()
+            journal = keeper.begin([
+                "version": Bundle.main.object(forInfoDictionaryKey: "GlobeDictateFullVersion") as? String ?? "unknown",
+                "model": transcriber.model, "live-typing": LiveTypingSetting.isOn,
+            ])
+            liveTyping.recordingStarted(journal: journal)
         } catch {
             report(error.localizedDescription)
             // Handled after `overlay.show`, which it undoes.
@@ -392,6 +407,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if isAway { liveTyping.halt() }
         let live = liveTyping.recordingEnded()
         let samples = early ?? recorder.stop()
+        journal?.audio = samples
+        journal?.add("released", ["by-user": isAttended, "length": Double(samples.count) / 16_000])
         let loudest = loudestWindowRMS(samples)
         Log.audio.notice("recorded \(Double(samples.count) / 16_000, format: .fixed(precision: 1)) s, loudest window RMS \(loudest)")
         guard !isSilentThroughout(samples) else {
@@ -399,15 +416,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             overlay.think()
             overlay.shakeEmpty()
             report(samples.isEmpty ? Text.silenceNoSound() : Text.silenceTooQuiet())
+            closeJournal("silent")
             send(.recordingCancelled)
             return
         }
         do {
             let wav = try TemporaryRecordings.write(samples)
-            liveTyping.expectText(of: wav, for: live, mayPaste: isAttended)
+            liveTyping.expectText(of: wav, for: live, mayPaste: isAttended, journal: journal)
+            journal = nil
             send(.recordingFinished(wav: wav))
         } catch {
             Log.app.error("recording could not be written")
+            closeJournal("not-written")
             report(Text.recordingNotWritten())
             send(.recordingCancelled)
         }
@@ -417,7 +437,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard recorder.isRecording else { return }
         recorder.discard()
         _ = liveTyping.recordingEnded()
+        // A short press is no dictation.
+        journal = nil
         send(.recordingCancelled)
+    }
+
+    private func closeJournal(_ result: String) {
+        journal?.close(result)
+        journal = nil
     }
 
     // MARK: - Menu
