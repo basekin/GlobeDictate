@@ -107,7 +107,14 @@ To notice a shortcut with <kbd>fn</kbd>, the app sees key presses while it runs.
 
 ## Roadmap
 
-The next version is being planned. See the [changelog](CHANGELOG.md) for what has shipped, and share your ideas in the [issues](https://github.com/basekin/GlobeDictate/issues).
+**Coming in v0.0.7** (planned, details may change):
+
+- **Your clipboard stays yours.** A dictation that could not be finished waits inside the app instead of replacing what you copied, and a shortcut types it where you want it.
+- **Corrections while you speak.** Mistakes are fixed during your pauses, so a long dictation is no longer deleted and typed again at the end.
+- **Memory back when you are away.** The speech model leaves memory after a while without use and loads again when you dictate. You choose how long it waits.
+- **Your choice.** If you prefer how v0.0.6 handles the clipboard and corrections, you can switch back in the settings.
+
+See the [changelog](CHANGELOG.md) for what has shipped, and share your ideas in the [issues](https://github.com/basekin/GlobeDictate/issues).
 
 ## Build from source
 
