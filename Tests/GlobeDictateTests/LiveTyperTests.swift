@@ -982,6 +982,57 @@ private extension LiveTyper {
         #expect(try await reasons { _ in } == [])
     }
 
+    /// Letters that were typed in place of deleted ones are new: a screen that does not show the last
+    /// of them yet has lost nothing.
+    @Test func lettersTypedAfterACorrectionAreNotTakenForLostOnes() async throws {
+        let app = FakeApp(.terminal), typer = LiveTyper(system: app.system), journal = DictationJournal(date: .now, details: [:])
+        let lag = OSAllocatedUnfairLock(initialState: 0)
+        app[\.screen] = { "% " + $0.dropLast(lag.withLock { $0 }) }
+        typer.journal = journal
+        typer.update(to: "first words and the wrong")
+        typer.update(to: "first words and the wrong ending here")
+        await settle()
+        app[\.clock] += 2
+        typer.update(to: "first words and a better ending now")
+        await settle()
+        lag.withLock { $0 = 5 }
+        typer.update(to: "first words and a better end for it")
+        await settle()
+        #expect(app[\.text] == "first words and a better end for it")
+        let held = try journal.lines().compactMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            .filter { $0["event"] as? String == "held" }
+        #expect(held.isEmpty)
+    }
+
+    /// A terminal tells its screen only now and then: right after a correction it still shows what was
+    /// replaced. Nothing is lost then. A second later it is.
+    @Test func screenThatStillShowsWhatWasCorrectedHasLostNothing() async throws {
+        let app = FakeApp(.terminal), typer = LiveTyper(system: app.system), journal = DictationJournal(date: .now, details: [:])
+        let old = OSAllocatedUnfairLock<String?>(initialState: nil)
+        app[\.screen] = { "user@host % " + (old.withLock { $0 } ?? $0) }
+        typer.journal = journal
+        typer.update(to: "first words and the wrong")
+        typer.update(to: "first words and the wrong ending here")
+        await settle()
+        app[\.clock] += 2
+        old.withLock { $0 = "first words and the wrong ending here" }
+        typer.update(to: "first words and a better ending now")
+        await settle()
+        typer.update(to: "first words and a better end for it")
+        await settle()
+        #expect(app[\.text] == "first words and a better end for it")
+        func held() throws -> [String] {
+            try journal.lines().compactMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+                .filter { $0["event"] as? String == "held" }.compactMap { $0["reason"] as? String }
+        }
+        #expect(try held().isEmpty)
+        app[\.clock] += 2
+        typer.update(to: "first words and a better one")
+        await settle()
+        #expect(app[\.text] == "first words and a better end for it")
+        #expect(try held() == ["letters-lost"])
+    }
+
     /// The screen may be behind, or drawn in a way that is not understood: corrections go on as ever.
     @Test(arguments: [0, 1, 2])
     func correctionWhileSpeakingIsNotHeldUp(kind: Int) async {
@@ -1400,6 +1451,189 @@ private extension LiveTyper {
         await settle()
         for case .text(let text) in app[\.keys] { #expect(text.utf16.count <= 20) }
         #expect(app[\.text] == long)
+    }
+
+    // MARK: - Corrections far back while speaking
+
+    private static let middle = (1...20).map { "word\($0)" }.joined(separator: " ")
+    private static let typed = "wrong start here \(middle) and"
+    private static let corrected = "the right beginning \(middle) and more"
+
+    private func correctingTyper(_ app: FakeApp) async -> LiveTyper {
+        let typer = LiveTyper(system: app.system)
+        typer.correctsWhileSpeaking = true
+        typer.update(to: Self.typed, within: 0)
+        await settle()
+        return typer
+    }
+
+    @Test(arguments: [LiveTarget.textField, .terminal])
+    func mistakeFarBackIsCorrectedInAPause(in target: LiveTarget) async {
+        let app = FakeApp(target)
+        app[\.text] = "user "
+        app[\.screen] = { "$ " + $0 }
+        let typer = await correctingTyper(app)
+        #expect(app[\.text] == "user " + Self.typed)
+        // While the speech flows, only the new words come.
+        typer.update(to: Self.corrected, within: 0)
+        await settle()
+        #expect(app[\.text] == "user " + Self.typed + " more")
+        #expect(!app[\.keys].contains(.backspace))
+        typer.update(to: Self.corrected, within: 0, inPause: true)
+        await settle()
+        #expect(app[\.text] == "user " + Self.corrected)
+        #expect(await finish(typer, Self.corrected + " now.") == .completed)
+        #expect(app[\.text] == "user " + Self.corrected + " now. ")
+    }
+
+    /// As up to v0.0.6: nothing so far back is touched before the end.
+    @Test func mistakeFarBackWaitsForTheEndUnlessChosen() async {
+        let typer = LiveTyper(system: app.system)
+        typer.update(to: Self.typed, within: 0)
+        typer.update(to: Self.corrected, within: 0, inPause: true)
+        await settle()
+        #expect(app[\.text] == Self.typed)
+    }
+
+    /// A terminal that does not tell its screen, or shows something else: the end decides, and the new words go on.
+    @Test(arguments: [false, true])
+    func unprovenCorrectionFarBackIsLeftForTheEnd(tellsScreen: Bool) async {
+        let app = FakeApp(.terminal)
+        if tellsScreen { app[\.screen] = { _ in "$ something else" } }
+        let typer = await correctingTyper(app)
+        for _ in 1...4 { typer.update(to: Self.corrected, within: 0, inPause: true) }
+        await settle()
+        #expect(app[\.text] == Self.typed + " more")
+        #expect(!app[\.keys].contains(.backspace))
+    }
+
+    /// Guesses in a pause follow each other quickly: a screen that is late refuses once, not for good.
+    @Test func correctionFarBackIsTriedAgainInALaterPause() async {
+        let app = FakeApp(.terminal)
+        let typer = await correctingTyper(app)
+        for _ in 1...4 { typer.update(to: Self.corrected, within: 0, inPause: true) }
+        await settle()
+        #expect(!app[\.keys].contains(.backspace))
+        app[\.screen] = { "$ " + $0 }
+        app[\.clock] += 1.1
+        typer.update(to: Self.corrected, within: 0, inPause: true)
+        await settle()
+        #expect(app[\.text] == Self.corrected)
+    }
+
+    /// Three pauses without proof: the end decides.
+    @Test func correctionFarBackIsGivenUpIfItIsNeverProven() async {
+        let app = FakeApp(.terminal)
+        let typer = await correctingTyper(app)
+        for _ in 1...3 {
+            typer.update(to: Self.corrected, within: 0, inPause: true)
+            await settle()
+            app[\.clock] += 1.1
+        }
+        app[\.screen] = { "$ " + $0 }
+        typer.update(to: Self.corrected, within: 0, inPause: true)
+        await settle()
+        #expect(!app[\.keys].contains(.backspace))
+    }
+
+    private static func texts(words: Int) -> (typed: String, corrected: String) {
+        let middle = (1...words).map { "word\($0)" }.joined(separator: " ")
+        return ("wrong start here \(middle) and", "the right beginning \(middle) and more")
+    }
+
+    /// Much that waits does not wait for a real pause; a breath is enough. Little does.
+    @Test(arguments: [(20, false), (50, true)])
+    func muchThatWaitsIsCorrectedInAShorterSilence(words: Int, isCorrected: Bool) async {
+        let texts = Self.texts(words: words)
+        let typer = LiveTyper(system: app.system)
+        typer.correctsWhileSpeaking = true
+        typer.update(to: texts.typed, within: 0)
+        typer.update(to: texts.corrected, within: 0, quiet: 0.05)
+        await settle()
+        #expect(app[\.text] == texts.typed + " more")
+        typer.update(to: texts.corrected, within: 0, quiet: 0.1)
+        await settle()
+        #expect(app[\.text] == (isCorrected ? texts.corrected : texts.typed + " more"))
+    }
+
+    /// A mistake more than 800 letters back waits for the end, but what is wrong behind it does not:
+    /// that is corrected in a pause, and the text goes on. No word is doubled or lost.
+    @Test(arguments: [LiveTarget.textField, .terminal])
+    func mistakeBehindOneTooFarBackIsCorrected(in target: LiveTarget) async {
+        let early = (1...120).map { "early\($0)" }.joined(separator: " "), late = (1...30).map { "late\($0)" }.joined(separator: " ")
+        let app = FakeApp(target)
+        app[\.text] = "user "
+        app[\.screen] = { "$ " + $0 }
+        let typer = LiveTyper(system: app.system)
+        typer.correctsWhileSpeaking = true
+        typer.update(to: "wrong start here \(early) a bad middle \(late) and", within: 0)
+        let corrected = "the right beginning \(early) one good center \(late) and"
+        typer.update(to: corrected + " more", within: 0)
+        await settle()
+        #expect(app[\.text] == "user wrong start here \(early) a bad middle \(late) and more")
+        typer.update(to: corrected + " more", within: 0, inPause: true)
+        await settle()
+        let kept = "wrong start here \(early) one good center \(late) and more"
+        #expect(app[\.text] == "user " + kept)
+        let keys = app[\.keys].count
+        // Nothing is left to do there, pause or not.
+        typer.update(to: corrected + " more words", within: 0, inPause: true)
+        await settle()
+        #expect(app[\.text] == "user " + kept + " words")
+        #expect(!app[\.keys][keys...].contains(.backspace))
+        // The end keeps the three old words, as up to v0.0.6, and deletes nothing for them.
+        #expect(await finish(typer, corrected + " more words.") == .completed)
+        #expect(app[\.text] == "user " + kept + " words. ")
+    }
+
+    /// More than 800 letters would take too long in the middle of a dictation: that is for the end.
+    @Test func veryLongCorrectionWaitsForTheEnd() async throws {
+        let texts = Self.texts(words: 130)
+        let typer = LiveTyper(system: app.system), journal = DictationJournal(date: .now, details: [:])
+        typer.journal = journal
+        typer.correctsWhileSpeaking = true
+        typer.update(to: texts.typed, within: 0)
+        typer.update(to: texts.corrected, within: 0, inPause: true)
+        await settle()
+        #expect(app[\.text] == texts.typed + " more")
+        #expect(!app[\.keys].contains(.backspace))
+        let reasons = try journal.lines().compactMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            .filter { $0["event"] as? String == "held" }.compactMap { $0["reason"] as? String }
+        #expect(reasons == ["correction-too-long"])
+        // As up to v0.0.6: so few other words so far back stay.
+        #expect(await finish(typer, texts.corrected) == .completed)
+        #expect(app[\.text] == texts.typed + " more ")
+    }
+
+    /// The text element holds something else far back, as after an automatic correction of a word.
+    @Test func changedTextFarBackIsNotDeletedWhileSpeaking() async {
+        let typer = await correctingTyper(app)
+        app[\.text] = "Wrong" + app[\.text].dropFirst(5)
+        typer.update(to: Self.corrected, within: 0, inPause: true)
+        await settle()
+        #expect(app[\.text] == "Wrong" + Self.typed.dropFirst(5) + " more")
+        #expect(!app[\.keys].contains(.backspace))
+    }
+
+    /// The user types in the middle of it: not one more key, and the end leaves the rest alone.
+    @Test func keyStopsACorrectionFarBack() async {
+        let typer = await correctingTyper(app)
+        let keys = app[\.keys].count
+        app[\.afterKey][keys + 30] = { $0.input.keyDowns += 1; $0.input.keyUps += 1; $0.text += "x" }
+        typer.update(to: Self.corrected, within: 0, inPause: true)
+        await settle()
+        #expect(app[\.keys].count == keys + 30)
+        #expect(await finish(typer, Self.corrected) == .interrupted)
+        #expect(app[\.keys].count == keys + 30)
+    }
+
+    /// The end comes right behind the pause: the correction is completed first, then the final text.
+    @Test func endAfterACorrectionFarBackCompletesTheText() async {
+        let typer = await correctingTyper(app)
+        typer.update(to: Self.corrected, within: 0, inPause: true)
+        typer.hurry()
+        #expect(await finish(typer, Self.corrected + " and the end.") == .completed)
+        #expect(app[\.text] == Self.corrected + " and the end. ")
     }
 }
 

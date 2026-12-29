@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.0.7 (2026-12-29)
+
+- **A settings window.** All choices are now in one place, under **Settings…** in the menu, in three tabs: General, Dictation and Model. Point at an ⓘ to read what a setting does.
+- **Light or dark.** Under **Appearance**, let the app follow your Mac or keep it light or dark.
+- **Your clipboard stays yours.** A dictation that could not be finished now waits inside the app instead of replacing what you copied. Put the cursor where you want it and press fn+V.
+- **Corrections while you speak.** Mistakes are fixed during your pauses, so much less of a long dictation is deleted and typed again at the end.
+- **Memory back when you are away.** After 30 minutes without a dictation, the speech model leaves memory and frees about 1.7 GB. It loads again when you dictate. You choose how long it waits.
+- **Your choice.** If you prefer how v0.0.6 handled the clipboard and corrections, switch back under **Dictation**.
+
 ## v0.0.6 (2026-12-26)
 
 - **Your text stays where you are typing.** Long dictations are now completed in place. They end up on the clipboard far less often, mainly when you type, click or switch apps before they are finished.

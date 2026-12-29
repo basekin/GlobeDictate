@@ -3,7 +3,8 @@ import Testing
 @testable import GlobeDictate
 import GlobeDictateCore
 
-/// Uses private pasteboards only, never the user's.
+/// With texts left on the clipboard; `WaitingTextTests` has the other setting. Uses private pasteboards
+/// only, never the user's.
 @MainActor
 @Suite(.serialized)
 final class TextInserterTests {
@@ -32,7 +33,8 @@ final class TextInserterTests {
                 return self.canPaste
             },
             snapshot: { self.canRead ? PasteboardSnapshot(of: $0) : nil },
-            write: { self.canWrite && $1.writeObjects([$0]) }
+            write: { self.canWrite && $1.writeObjects([$0]) },
+            unfinished: { .clipboard }
         ))
     }
 
@@ -117,11 +119,14 @@ final class TextInserterTests {
         let inserter = makeInserter()
         var reports = 0
         inserter.onMissingPermission = { reports += 1 }
+        var problems: [String] = []
+        inserter.onProblem = { problems.append($0) }
         inserter.insert("bir")
         inserter.insert("iki")
         try await Task.sleep(for: .milliseconds(400))
         #expect(pasted.isEmpty)
         #expect(reports == 2)
+        #expect(problems == Array(repeating: Text.noAccessibility(), count: 2))
         #expect(pasteboard.string(forType: .string) == "bir iki")
     }
 
@@ -163,8 +168,8 @@ final class TextInserterTests {
         inserter.insert("bir")
         #expect(!inserter.isIdle)
         areKeysUp = false
-        inserter.leaveOnClipboard("tam metin", problem: "yarıda kaldı")
-        #expect(await eventually { problems == ["yarıda kaldı"] })
+        inserter.keep("tam metin", because: .interrupted)
+        #expect(await eventually { problems == [Text.typingInterrupted()] })
         #expect(pasted == ["bir "])
         #expect(pasteboard.string(forType: .string) == "tam metin")
         #expect(inserter.isIdle)

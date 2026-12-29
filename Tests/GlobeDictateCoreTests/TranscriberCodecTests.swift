@@ -55,3 +55,15 @@ private struct AnyValue: Decodable {
         #expect(response?.ms == expected)
     }
 }
+
+@Test func settledTextIsReadAndMayBeMissing() {
+    let cases: [(field: String, expected: String?)] = [
+        (#","settled":"Bir iki.""#, "Bir iki."), (#","settled":"""#, ""), (#","settled":null"#, nil), ("", nil),
+        (#","settled":5"#, nil),
+    ]
+    for (field, expected) in cases {
+        let response = TranscriberCodec.decode(line: #"{"id":1,"text":"","end":320000\#(field)}"#)
+        #expect(response?.end == 320_000)
+        #expect(response?.settled == expected)
+    }
+}

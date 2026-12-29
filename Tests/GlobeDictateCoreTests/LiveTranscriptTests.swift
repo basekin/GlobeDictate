@@ -440,3 +440,92 @@ func commonWordsThatComeTwiceDoNotMisleadTheText(rest: String) {
     transcript.add(wrongStart + " " + tail[..<6].joined(separator: " "))
     #expect(transcript.held == nil)
 }
+
+// MARK: - The final text of the beginning
+
+private func settledTranscript() -> LiveTranscript {
+    var transcript = LiveTranscript()
+    transcript.settle("one two three four five six.", atPause: true, at: 100)
+    transcript.settle("seven eight nine ten.", atPause: true, at: 200)
+    return transcript
+}
+
+@Test func finalTextOfTheBeginningReplacesTheSegmentsFromTheFirstOtherWord() {
+    var transcript = settledTranscript()
+    transcript.fix("One two tree for five six. Seven eight", upTo: 150)
+    // Case before the first other word stays as it was shown, and nothing is lost or doubled where it ends.
+    #expect(transcript.text == "one two tree for five six. Seven eight nine ten.")
+    transcript.add("eleven")
+    transcript.add("eleven twelve")
+    #expect(transcript.text == "one two tree for five six. Seven eight nine ten. eleven")
+}
+
+@Test func caseAndPunctuationAloneCorrectNothingFarBack() {
+    var transcript = settledTranscript()
+    transcript.fix("One, two three four five six! Seven eight", upTo: 150)
+    #expect(transcript.text == "one two three four five six. seven eight nine ten.")
+}
+
+@Test func finalTextWaitsUntilTheSegmentsAreSettledThatFar() {
+    var transcript = settledTranscript()
+    transcript.fix("One two tree four five six. Seven eight nine ten. Eleven twelve", upTo: 250)
+    #expect(transcript.text == "one two three four five six. seven eight nine ten.")
+    transcript.settle("eleven twelve thirteen.", atPause: true, at: 300)
+    #expect(transcript.text == "one two tree four five six. Seven eight nine ten. Eleven twelve thirteen.")
+}
+
+@Test func laterFinalTextKeepsWhatTheEarlierOneMade() {
+    var transcript = settledTranscript()
+    transcript.fix("One two tree for five six. Seven eight", upTo: 150)
+    transcript.settle("eleven twelve thirteen.", atPause: true, at: 300)
+    // Its last word is another one, so it ends one word earlier; "Eleven" alone is no reason to delete.
+    transcript.fix("One two tree for five six. Seven eight nine ten. Eleven twelf", upTo: 250)
+    #expect(transcript.text == "one two tree for five six. Seven eight nine ten. eleven twelve thirteen.")
+}
+
+@Test func endOfTheFinalTextIsNotTakenForTheSameWordsElsewhere() {
+    var transcript = LiveTranscript()
+    transcript.settle("alpha beta gamma", atPause: true, at: 100)
+    transcript.settle("we go on and we go on then", atPause: true, at: 200)
+    transcript.fix("alfa beta gamma we go on", upTo: 150)
+    #expect(transcript.text == "alfa beta gamma we go on and we go on then")
+}
+
+@Test func withoutACommonEndNothingIsCorrected() {
+    var transcript = settledTranscript()
+    transcript.fix("something else entirely was said here and there", upTo: 150)
+    #expect(transcript.text == "one two three four five six. seven eight nine ten.")
+}
+
+/// After a change of language the guesses have other words; the silence tells where the final text ends.
+@Test func withoutEqualWordsTheSegmentThatEndsInTheSilenceIsTheEnd() {
+    func corrected(quietFrom: Int?) -> String {
+        var transcript = LiveTranscript()
+        transcript.settle("one two three four five six.", atPause: true, at: 160_000)
+        transcript.settle("seven eight nine ten.", atPause: true, at: 320_000)
+        transcript.fix("uno dos tres cuatro", upTo: 170_000, quietFrom: quietFrom)
+        return transcript.text
+    }
+    #expect(corrected(quietFrom: 155_000) == "uno dos tres cuatro seven eight nine ten.")
+    // Nothing is taken for the end without the silence, or with a segment that ends outside it.
+    #expect(corrected(quietFrom: nil) == "one two three four five six. seven eight nine ten.")
+    #expect(corrected(quietFrom: 165_000) == "one two three four five six. seven eight nine ten.")
+}
+
+/// The piece may be settled before the next segment is: the one that ends in the silence is enough.
+@Test func segmentThatEndsInTheSilenceNeedsNoLaterOne() {
+    var transcript = LiveTranscript()
+    transcript.settle("one two three.", atPause: true, at: 160_000)
+    transcript.add("vier")
+    transcript.add("vier fünf")
+    transcript.fix("uno dos", upTo: 170_000, quietFrom: 150_000)
+    #expect(transcript.text == "uno dos vier")
+}
+
+@Test func doubtedFinalTextIsNotUsedLater() {
+    var transcript = settledTranscript()
+    transcript.fix("One two tree four five six. Seven eight nine ten. Eleven twelve", upTo: 250)
+    transcript.doubt()
+    transcript.settle("eleven twelve thirteen.", atPause: true, at: 300)
+    #expect(transcript.text == "one two three four five six. seven eight nine ten. eleven twelve thirteen.")
+}

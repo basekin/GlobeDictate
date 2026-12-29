@@ -88,6 +88,22 @@ public struct Shortcut: Equatable, Codable, Sendable {
     }
 }
 
+/// Shortcuts besides the one for dictation. The user cannot change them. All have fn, so they need the
+/// event tap.
+public enum ExtraShortcut: CaseIterable, Sendable {
+    /// Types the text that is waiting.
+    case typeWaitingText
+    /// Opens the listener for the trial mode.
+    case trialMode
+
+    public var shortcut: Shortcut {
+        switch self {
+        case .typeWaitingText: Shortcut(character: "v", code: 9, modifiers: .fn)
+        case .trialMode: Shortcut(character: "m", code: 46, modifiers: [.fn, .control])
+        }
+    }
+}
+
 /// Keys that type nothing one could show.
 enum Keys {
     static let function: [UInt32: String] = [

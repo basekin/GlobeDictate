@@ -5,7 +5,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from filters import (
-    clean_text, is_said, repeats_itself, squeezes, within, without_credits, without_foreign_words, without_inventions, without_loops,
+    clean_text, is_said, may_become_hallucination, repeats_itself, squeezes, within, without_credits,
+    without_foreign_words, without_inventions, without_loops,
 )
 
 
@@ -48,6 +49,12 @@ class CleanTextTests(unittest.TestCase):
 
     def test_no_segments_returns_empty(self):
         self.assertEqual(clean_text([]), "")
+
+    def test_a_beginning_that_may_still_be_dropped_is_known(self):
+        for text in ("Thank you.", "Thank", "Altyazı", "- -", "İzlediğiniz için"):
+            self.assertTrue(may_become_hallucination(text), text)
+        for text in ("", "Thank you for it", "Than", "Merhaba.", "3."):
+            self.assertFalse(may_become_hallucination(text), text)
 
 
 class CreditTests(unittest.TestCase):

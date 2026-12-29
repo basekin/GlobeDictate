@@ -24,19 +24,22 @@ import Testing
         })
     }
 
-    /// Nothing in the app or its update writes the setting: it can only be switched on by hand.
-    @Test func nothingSwitchesItOn() throws {
+    /// Only the trial mode writes the setting, which asks first. Nothing else in the app or its update does.
+    @Test func onlyTheTrialModeSwitchesItOn() throws {
         let repository = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        var users: [String] = []
+        var users: [String] = [], writers: [String] = []
         for folder in ["Sources", "scripts", "Resources"] {
             let files = try #require(FileManager.default.enumerator(at: repository.appending(path: folder), includingPropertiesForKeys: nil))
             for case let file as URL in files where ["swift", "sh", "py", "strings", "plist"].contains(file.pathExtension) {
-                if try String(contentsOf: file, encoding: .utf8).contains("KeepRecordings\"") { users.append(file.lastPathComponent) }
+                let source = try String(contentsOf: file, encoding: .utf8)
+                if source.contains("KeepRecordings\"") { users.append(file.lastPathComponent) }
+                if source.contains("CFPreferencesSet") { writers.append(file.lastPathComponent) }
             }
         }
         #expect(users == ["KeepRecordingsSetting.swift"])
+        #expect(writers == ["TrialMode.swift"])
         let source = try String(contentsOf: repository.appending(path: "Sources/GlobeDictate/KeepRecordingsSetting.swift"), encoding: .utf8)
-        #expect(!source.contains("CFPreferencesSet") && !source.contains("UserDefaults"))
+        #expect(!source.contains("UserDefaults"))
     }
 }
 

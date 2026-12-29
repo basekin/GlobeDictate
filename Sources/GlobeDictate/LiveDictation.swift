@@ -11,9 +11,11 @@ final class LiveDictation {
         var canGuess: () -> Bool
         var guess: (URL, _ language: String?, @escaping (Result<Guess, Error>) -> Void) -> Void
         /// Works ahead for the final text; see `SidecarTranscriber.prepare`.
-        var prepare: (URL, _ position: Int, @escaping (Result<Int, Error>) -> Void) -> Void = { $2(.success($1)) }
+        var prepare: (URL, _ position: Int, @escaping (Result<PreparedText, Error>) -> Void) -> Void = { $2(.success(PreparedText(end: $1))) }
         /// Typing may begin now. Not asked again once it has.
         var canBegin: () -> Bool
+        /// Mistakes far back are corrected in the pauses, with the text that `prepare` settles. Asked once.
+        var correctsWhileSpeaking: () -> Bool = { CorrectionTime.selected == .whileSpeaking }
     }
 
     /// The audio of the current segment. On its queue only.
@@ -42,9 +44,19 @@ final class LiveDictation {
     /// Letters are spread over at least this time, however quick the guesses are.
     private static let shortestFlow = 0.1
 
-    /// A piece of the final text has up to 27 s, and ends for certain once some more was heard.
-    private static let preparation = 36 * 16_000
+    /// A piece of the final text has some 20 s, and ends for certain once some more was heard. Asking
+    /// later leaves more of the end of a dictation uncorrected; asking earlier only costs the model time.
+    private static let preparation = 28 * 16_000
     private static let preparationRetry = 5 * 16_000
+
+    /// For the silence before the end of a settled piece: blocks of 50 ms, measured against the last 10 s.
+    private static let block = 800
+    private static let loudnessSpan = 10 * 16_000
+    private static let silence: Float = 0.004
+    private static let quietPart: Float = 0.15
+    private static let onsetBlocks = 2
+    private static let fewestQuietBlocks = 4
+    private static let longestSilence = 2 * 16_000
 
     private let surroundings: Surroundings
     private let typer: LiveTyper
@@ -58,10 +70,15 @@ final class LiveDictation {
     private var transcript = LiveTranscript()
     private var language = SteadyLanguage()
     private var hasBegun = false
+    private let correctsWhileSpeaking: Bool
+    /// As the last guess had it.
+    private var isInPause = false
 
     init(audio: RecordedAudio, typer: LiveTyper, journal: DictationJournal? = nil, surroundings: Surroundings) {
         self.journal = journal
         typer.journal = journal
+        correctsWhileSpeaking = surroundings.correctsWhileSpeaking()
+        typer.correctsWhileSpeaking = correctsWhileSpeaking
         self.audio = audio
         self.typer = typer
         self.surroundings = surroundings
@@ -152,12 +169,13 @@ final class LiveDictation {
             surroundings.prepare(wav, position) { [weak self] result in
                 TemporaryRecordings.delete(wav)
                 // Without it the final text only takes longer.
-                let end = (try? result.get()) ?? position
+                let answer = (try? result.get()) ?? PreparedText(end: position)
                 self?.journal?.add("preparation", [
                     "from": Double(position) / 16_000, "to": Double(position + samples.count) / 16_000,
-                    "end": Double(end) / 16_000, "cost": (ContinuousClock.now - sent) / .seconds(1),
+                    "end": Double(answer.end) / 16_000, "cost": (ContinuousClock.now - sent) / .seconds(1),
+                    "settled-letters": answer.text?.count ?? -1,
                 ])
-                self?.prepared(upTo: end)
+                self?.prepared(answer, from: position)
             }
         }
     }
@@ -172,6 +190,50 @@ final class LiveDictation {
         }
     }
 
+    private func prepared(_ answer: PreparedText, from position: Int) {
+        prepared(upTo: answer.end)
+        guard correctsWhileSpeaking else { return }
+        queue.async { [self] in
+            let quietFrom = answer.end > position && answer.text != nil ? silence(before: answer.end) : nil
+            DispatchQueue.main.async { self.correct(with: answer, from: position, quietFrom: quietFrom) }
+        }
+    }
+
+    /// On the queue. Where the silence begins that lasts until `end`, or nearly; nil if somebody speaks there.
+    private func silence(before end: Int) -> Int? {
+        let start = max(0, end - Self.loudnessSpan)
+        let samples = audio.samples(from: start).prefix(end - start)
+        let powers = stride(from: 0, to: samples.count - Self.block + 1, by: Self.block).map { first in
+            samples[first..<first + Self.block].reduce(0) { $0 + $1 * $1 } / Float(Self.block)
+        }
+        // As in `PartialSchedule`: quiet compared with the loudest moment. The piece that follows begins
+        // with its first sound, which the last blocks may hold.
+        let level = max(Self.silence, (powers.max() ?? 0).squareRoot() * Self.quietPart)
+        let last = powers.count - Self.onsetBlocks
+        guard last > 0 else { return nil }
+        let quiet = powers[..<last].reversed().prefix(Self.longestSilence / Self.block).prefix { $0 < level * level }.count
+        return quiet >= Self.fewestQuietBlocks ? start + (last - quiet) * Self.block : nil
+    }
+
+    /// On the main thread: the text that is settled takes the place of the guesses at it.
+    private func correct(with answer: PreparedText, from position: Int, quietFrom: Int?) {
+        guard correctsWhileSpeaking, !isOver.withLock({ $0 }) else { return }
+        guard answer.end > position, let text = answer.text else {
+            // A new server knows nothing of the texts before, and its final text need not begin with them.
+            if answer.end < position { transcript.doubt() }
+            return
+        }
+        let before = transcript.text
+        transcript.fix(text, upTo: answer.end, quietFrom: quietFrom)
+        journal?.add("settled", [
+            "end": Double(answer.end) / 16_000, "quiet-from": quietFrom.map { Double($0) / 16_000 } ?? -1,
+            "corrects": transcript.text != before,
+        ])
+        // A pause may be over before the next guess comes.
+        guard hasBegun, isInPause, transcript.text != before else { return }
+        typer.update(to: transcript.text, within: Self.shortestFlow, inPause: true, quiet: Self.shortestFlow)
+    }
+
     /// `next`: when the next guess is expected.
     private func show(_ request: PartialSchedule.Request, _ guess: Guess?, isSettled: Bool, next: TimeInterval) {
         note(request, guess, isSettled: isSettled, cost: next)
@@ -181,13 +243,18 @@ final class LiveDictation {
         }
         switch request.purpose {
         case .guess(let inPause):
+            isInPause = inPause
             transcript.add(guess?.text ?? "", inPause: inPause)
             if let journal, let held = transcript.held { journal.held(held.reason.rawValue, behind: held.behind) }
-        case .settle(let atPause): if isSettled { transcript.settle(guess?.text ?? "", atPause: atPause) }
+        case .settle(let atPause):
+            if isSettled { transcript.settle(guess?.text ?? "", atPause: atPause, at: request.samples.upperBound) }
         }
         guard hasBegun || surroundings.canBegin(), !transcript.text.isEmpty else { return }
         hasBegun = true
-        typer.update(to: transcript.text, within: max(next, Self.shortestFlow))
+        typer.update(
+            to: transcript.text, within: max(next, Self.shortestFlow), inPause: isInPause && request.isGuess,
+            quiet: Double(request.quiet) / 16_000
+        )
     }
 
     /// `to`, `from` and `cost` in seconds. A cut ends a segment there; without `accepted` it is asked again.

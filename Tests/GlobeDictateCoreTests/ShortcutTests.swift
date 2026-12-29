@@ -176,10 +176,138 @@ struct ShortcutFilterTests {
         #expect(down(40, [fn, .maskShift]) == Verdict(isSwallowed: true, event: .captured(code: 40, modifiers: [.fn, .shift])))
         // The chosen key is still down when the choice is made.
         filter.isCapturing = false
-        filter.watch(code: 40, modifiers: [.fn, .shift])
+        filter.watch(.init(code: 40, modifiers: [.fn, .shift]))
         #expect(down(40, fn, isRepeat: true) == swallowed)
         #expect(up(40).isSwallowed)
         #expect(down(40, [fn, .maskShift]).event == .pressed)
+    }
+
+    // MARK: Extra shortcuts
+
+    private let v = ShortcutFilter.Key(code: 9, modifiers: .fn)
+    private let controlM = ShortcutFilter.Key(code: 46, modifiers: [.fn, .control])
+    private var fnControl: CGEventFlags { [fn, .maskControl] }
+
+    private mutating func watchExtras(_ main: ShortcutFilter.Key? = .init(code: 46, modifiers: .fn)) {
+        filter.watch(main, extras: [(.typeWaitingText, v), (.trialMode, controlM)])
+    }
+
+    @Test mutating func extraIsReportedOnceAndSwallowedToTheEnd() {
+        watchExtras()
+        #expect(down(9, fn) == Verdict(isSwallowed: true, event: .extra(.typeWaitingText)))
+        #expect(filter.isSwallowed(9) && !filter.isHeld)
+        #expect(down(9, fn, isRepeat: true) == swallowed)
+        #expect(modifiers([]) == passed)
+        #expect(down(9, isRepeat: true) == swallowed)
+        #expect(up(9) == swallowed)
+        #expect(!filter.isSwallowed(9))
+        #expect(filter.otherKeyPresses == 0)
+        #expect(down(9) == passed)
+        #expect(up(9) == passed)
+        #expect(down(9, .maskCommand) == passed)
+        #expect(down(9, [fn, .maskShift]) == passed)
+    }
+
+    @Test mutating func extraThatIsNotWatchedGoesToTheApp() {
+        #expect(down(9, fn) == passed)
+        #expect(up(9, fn) == passed)
+        #expect(filter.otherKeyPresses == 1)
+        // Watched only once it is held: it was the app's from the start.
+        _ = down(9, fn)
+        watchExtras()
+        #expect(down(9, fn, isRepeat: true) == passed)
+        #expect(up(9, fn) == passed)
+    }
+
+    /// The waiting text is typed at once, and nothing waits any more while the key is still down.
+    @Test mutating func extraSwitchedOffWhileHeldLeavesNoStrayLetter() {
+        watchExtras()
+        _ = down(9, fn)
+        filter.watch(.init(code: 46, modifiers: .fn))
+        #expect(down(9, isRepeat: true) == swallowed)
+        #expect(up(9) == swallowed)
+        #expect(down(9, fn) == passed)
+    }
+
+    @Test mutating func controlAddedWhileDictatingIsNotTheTrialMode() {
+        watchExtras()
+        #expect(down(46, fn).event == .pressed)
+        #expect(modifiers(fnControl) == passed)
+        #expect(down(46, fnControl, isRepeat: true) == swallowed)
+        #expect(filter.isHeld)
+        #expect(modifiers(fn) == passed)
+        #expect(down(46, fn, isRepeat: true) == swallowed)
+        #expect(up(46, fnControl) == Verdict(isSwallowed: true, event: .released))
+    }
+
+    @Test mutating func controlReleasedFirstDoesNotStartADictation() {
+        watchExtras()
+        #expect(down(46, fnControl) == Verdict(isSwallowed: true, event: .extra(.trialMode)))
+        #expect(!filter.isHeld)
+        #expect(modifiers(fn) == passed)
+        #expect(down(46, fn, isRepeat: true) == swallowed)
+        #expect(modifiers([]) == passed)
+        #expect(up(46) == swallowed)
+        #expect(down(46, fn).event == .pressed)
+        #expect(up(46, fn).event == .released)
+    }
+
+    @Test mutating func extraDuringADictationDoesNotLoseTheRelease() {
+        watchExtras()
+        _ = down(46, fn)
+        #expect(down(9, fn).event == .extra(.typeWaitingText))
+        #expect(filter.isHeld)
+        #expect(up(9, fn) == swallowed)
+        #expect(up(46, fn) == Verdict(isSwallowed: true, event: .released))
+    }
+
+    @Test mutating func dictationWinsOverAnExtra() {
+        watchExtras(v)
+        #expect(down(9, fn).event == .pressed)
+        #expect(up(9, fn).event == .released)
+        watchExtras(controlM)
+        #expect(down(46, fnControl).event == .pressed)
+        #expect(up(46, fnControl).event == .released)
+    }
+
+    /// The shortcut for dictation has no fn and is registered with the system.
+    @Test mutating func extrasWorkWithoutAMainKey() {
+        filter = ShortcutFilter()
+        #expect(!filter.isHeld)
+        watchExtras(nil)
+        #expect(!filter.isHeld)
+        #expect(down(46, fn) == passed)
+        #expect(up(46, fn) == passed)
+        #expect(modifiers(fnControl) == passed)
+        #expect(down(46, fnControl).event == .extra(.trialMode))
+        #expect(modifiers([]) == passed)
+        #expect(up(46) == swallowed)
+        #expect(!filter.isHeld)
+    }
+
+    @Test mutating func missedReleaseOfAnExtraDoesNotSwallowTheNextLetter() {
+        watchExtras()
+        _ = down(9, fn)
+        filter.eventsWereMissed()
+        #expect(down(9) == passed)
+        #expect(up(9) == passed)
+    }
+
+    @Test mutating func whileChoosingTheShortcutExtrasAreKeysToChoose() {
+        watchExtras()
+        filter.isCapturing = true
+        #expect(down(9, fn).event == .captured(code: 9, modifiers: .fn))
+        #expect(up(9, fn) == swallowed)
+        #expect(down(46, fnControl).event == .captured(code: 46, modifiers: [.fn, .control]))
+        #expect(up(46, fnControl) == swallowed)
+    }
+
+    @Test func extrasNeedTheTapAndDifferFromTheStandard() {
+        #expect(ExtraShortcut.typeWaitingText.shortcut.name(locale: english) == "fn+V")
+        #expect(ExtraShortcut.trialMode.shortcut.name(locale: english) == "fn+⌃M")
+        for extra in ExtraShortcut.allCases {
+            #expect(extra.shortcut.needsEventTap && extra.shortcut.isAllowed && extra.shortcut != .standard)
+        }
     }
 }
 

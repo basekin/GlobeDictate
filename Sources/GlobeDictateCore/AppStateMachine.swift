@@ -13,12 +13,17 @@ public enum AppEvent: Sendable {
     case transcriptionFailed(String)
     case sidecarCrashed
     case userRestart
+    /// The model was not used for a long time.
+    case restDue
 }
 
 public enum AppEffect: Equatable, Sendable {
     case transcribe(URL)
     case insert(String)
+    /// Starts it if it is not running.
     case restartSidecar
+    /// Frees the model's memory.
+    case stopSidecar
     case deleteFile(URL)
     case showOverlay
     case hideOverlay
@@ -30,11 +35,16 @@ public enum AppEffect: Equatable, Sendable {
 /// recording is transcribed. Finished recordings then wait in `pending`
 /// and are transcribed in order; none is ever replaced.
 ///
+/// A model that rests is not in memory, but the app is as `ready` as with it: the next recording begins
+/// at once and brings the model back, as if the app had just been opened.
+///
 /// The app layer deletes a WAV it was told to `.transcribe`. `.deleteFile` is only
 /// emitted for recordings that are never handed over.
 public struct AppStateMachine: Sendable {
     public private(set) var state: AppState = .loading
     public private(set) var isRecording = false
+    /// The model is not in memory, on purpose. Only in the state `ready`.
+    public private(set) var isResting = false
     private var pending: [URL] = []
     /// Set by a crash, cleared by `.modelReady`: a second crash in between is an error.
     private var crashedSinceReady = false
@@ -54,6 +64,12 @@ public struct AppStateMachine: Sendable {
         case (_, .recordingStarted):
             guard !isRecording else { return [] }
             isRecording = true
+            if isResting {
+                isResting = false
+                state = .loading
+                // The microphone comes with the overlay and must not wait for the start of a process.
+                return [.showOverlay, .restartSidecar]
+            }
             if state == .ready { state = .listening }
             return [.showOverlay]
 
@@ -83,6 +99,8 @@ public struct AppStateMachine: Sendable {
 
         case (.error, .sidecarCrashed):
             return []
+        case (_, .sidecarCrashed) where isResting:
+            return []
         case (_, .sidecarCrashed) where crashedSinceReady:
             let discarded = pending
             pending = []
@@ -96,6 +114,12 @@ public struct AppStateMachine: Sendable {
         case (_, .userRestart):
             crashedSinceReady = false
             return restart()
+
+        case (.ready, .restDue) where !isResting:
+            isResting = true
+            return [.stopSidecar]
+        case (_, .restDue):
+            return []
         }
     }
 
@@ -104,10 +128,14 @@ public struct AppStateMachine: Sendable {
         isRecording || !pending.isEmpty || state == .transcribing
     }
 
+    /// The model is in memory and has nothing to do.
+    public var isModelIdle: Bool { state == .ready && !isResting }
+
     /// Drops an in-flight transcription; queued and active recordings carry over.
     private mutating func restart() -> [AppEffect] {
         let wasWorking = isWorking
         state = .loading
+        isResting = false
         return [.restartSidecar] + (wasWorking && !isWorking ? [.hideOverlay] : [])
     }
 

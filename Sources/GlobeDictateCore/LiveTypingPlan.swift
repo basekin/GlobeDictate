@@ -53,6 +53,36 @@ public struct LiveTypingPlan: Sendable {
         return isStopped || words.count <= count ? nil : typed + " " + words[count...].joined(separator: " ")
     }
 
+    /// So many equal words in a row, which stand only once in either text, show for certain where a
+    /// text that is wrong further back goes on.
+    private static let wordsToGoOn = 3
+
+    /// What is typed up to a place where it meets `target` again, and `target` from there on: the
+    /// earliest such place that leaves no more than `limit` letters to delete. For a mistake that is too
+    /// far back for now: what is behind it is corrected and goes on, and no word is doubled or lost.
+    /// nil if nothing shows such a place.
+    public func appended(toward target: String, limit: Int = maxDeletions) -> String? {
+        guard !isStopped else { return nil }
+        let old = typed.split(separator: " ").map(String.init), new = target.split(separator: " ").map(String.init)
+        let oldKeys = old.map(\.wordKey), newKeys = new.map(\.wordKey)
+        var inRow = 0, last = (old: -1, new: -1)
+        for pair in commonWords(oldKeys, newKeys) {
+            inRow = pair.old == last.old + 1 && pair.new == last.new + 1 ? inRow + 1 : 1
+            last = pair
+            guard inRow >= Self.wordsToGoOn else { continue }
+            let text = (old[...pair.old] + new[(pair.new + 1)...]).joined(separator: " ")
+            guard TextEdit(from: typed, to: text).deletions <= limit else { continue }
+            let stretch = Array(oldKeys[(pair.old + 1 - inRow)...pair.old])
+            if Self.isOnce(stretch, in: oldKeys), Self.isOnce(stretch, in: newKeys) { return text }
+        }
+        return nil
+    }
+
+    /// Whether `target` differs further back than may be deleted without a closer look.
+    public func isFarBehind(_ target: String) -> Bool {
+        !isStopped && TextEdit(from: typed, to: target).deletions > Self.maxDeletions
+    }
+
     /// The recording is over and `final` is its text, which a space separates from the next one.
     /// `placeIsUnchanged`: the caret is still where the typing left it.
     ///

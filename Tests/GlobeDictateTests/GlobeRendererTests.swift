@@ -326,6 +326,43 @@ func recordedSpeech(_ name: String) throws -> [Float] {
         }
     }
 
+    /// Without a sign nothing changes; with one the dots take on its colour and turn once.
+    @Test func signColoursTheGlobe() throws {
+        let plain = try RenderedGlobe(renderer, GlobeScene())
+        for sign in [GlobeSign.opened, .closed] {
+            var scene = GlobeScene()
+            sign.apply(to: &scene, at: 0)
+            #expect(try RenderedGlobe(renderer, scene).pixels == plain.pixels)
+        }
+        func golden(_ globe: RenderedGlobe) -> Int { globe.pixels.count { Int($0.z) > Int($0.x) + 60 && Int($0.y) > Int($0.x) + 30 } }
+        var gold = GlobeScene(), silver = GlobeScene()
+        GlobeSign.opened.apply(to: &gold, at: GlobeSign.duration / 2)
+        GlobeSign.closed.apply(to: &silver, at: GlobeSign.duration / 2)
+        #expect(abs(gold.turn - .pi) < 0.01)
+        #expect(golden(plain) == 0)
+        #expect(try golden(RenderedGlobe(renderer, gold)) > 1_000)
+        #expect(try golden(RenderedGlobe(renderer, silver)) == 0)
+        #expect(try !RenderedGlobe(renderer, gold).touchesEdge)
+        GlobeSign.opened.apply(to: &gold, at: 9)
+        GlobeSign.closed.apply(to: &silver, at: 9)
+        #expect(abs(gold.turn - 2 * .pi) < 0.001 && gold.visibility == 1)
+        #expect(try RenderedGlobe(renderer, silver).pixels.allSatisfy { $0 == .zero })
+        if let folder = ProcessInfo.processInfo.environment["SIGN_PREVIEWS"] { try saveSigns(to: folder) }
+    }
+
+    private func saveSigns(to folder: String) throws {
+        for sign in [GlobeSign.opened, .closed] {
+            for step in 0...5 {
+                var scene = GlobeScene()
+                sign.apply(to: &scene, at: GlobeSign.duration * Double(step) / 5)
+                let url = URL(filePath: folder).appending(path: "\(sign)-\(step).png") as CFURL
+                let file = try #require(CGImageDestinationCreateWithURL(url, "public.png" as CFString, 1, nil))
+                CGImageDestinationAddImage(file, try RenderedGlobe(renderer, scene).image(), nil)
+                CGImageDestinationFinalize(file)
+            }
+        }
+    }
+
     @Test func pixelsArePremultipliedAndHiddenIsEmpty() throws {
         var scene = speaking(0.8)
         #expect(try RenderedGlobe(renderer, scene).pixels.allSatisfy { max($0.x, $0.y, $0.z) <= $0.w })

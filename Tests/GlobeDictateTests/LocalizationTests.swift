@@ -112,11 +112,11 @@ struct LocalizationLookupTests {
         let bundle = try bundle(languages: ["en", "tr"])
         Localization.$languageOverride.withValue("tr") {
             #expect(Text.menuQuit(in: bundle) == "Çık")
-            #expect(Text.menuModelNotDownloaded("large-v3", in: bundle) == "large-v3 (indirilmedi)")
+            #expect(Text.settingsModelNotDownloaded("large-v3", in: bundle) == "large-v3 (indirilmedi)")
         }
         Localization.$languageOverride.withValue("en") {
             #expect(Text.menuQuit(in: bundle) == "Quit")
-            #expect(Text.menuModelNotDownloaded("large-v3", in: bundle) == "large-v3 (not downloaded)")
+            #expect(Text.settingsModelNotDownloaded("large-v3", in: bundle) == "large-v3 (not downloaded)")
         }
     }
 
@@ -153,7 +153,7 @@ struct LocalizationLookupTests {
         #expect(Bundle.preferredLocalizations(from: app.localizations, forPreferences: ["de-DE"]).first == "en")
         for text in Text.allCases {
             #expect(text.render([], language: "en", bundle: app) == text.english)
-            #expect(text.render([], language: "tr", bundle: app) != text.english || ["menu.model"].contains(text.rawValue))
+            #expect(text.render([], language: "tr", bundle: app) != text.english || ["settings.model"].contains(text.rawValue))
         }
         let plist = try #require(app.infoDictionary)
         #expect(plist["NSMicrophoneUsageDescription"] as? String == "Your speech is recorded with the microphone to turn it into text.")
@@ -215,7 +215,7 @@ struct LocalizationLayoutTests {
 
     private func save(_ window: NSWindow, _ name: String, _ language: String) {
         guard let folder = ProcessInfo.processInfo.environment["LOCALIZATION_PREVIEWS"],
-              let view = window.contentView, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+              let view = window.contentView?.superview, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)
         else { return }
         window.appearance = NSAppearance(named: .aqua)
         window.displayIfNeeded()
@@ -264,6 +264,39 @@ struct LocalizationLayoutTests {
                     for error in [HotkeyError.inUse(long), .failed(long, -9_878), .noAccess(long)] {
                         window.hintLabel.stringValue = error.localizedDescription
                         #expect(clipped(in: nsWindow).isEmpty, "\(language) \(error): \(clipped(in: nsWindow))")
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func settingsWindowFits() throws {
+        for language in languages {
+            try inLanguage(language) {
+                // The defaults and the other end.
+                for choices in [
+                    SettingsWindow.Choices(), .init(
+                        look: .light, typesLive: false, unfinishedText: .clipboard, correctionTime: .atTheEnd, modelRest: .never
+                    ),
+                ] {
+                    let isStandard = choices == .init()
+                    let window = SettingsWindow(.init(
+                        waitingTextShortcut: { "fn+V" },
+                        shortcut: { isStandard ? "fn+M" : Shortcut(
+                            character: nil, code: 49, modifiers: [.fn, .control, .option, .shift, .command]
+                        ).name() },
+                        choices: { choices }, keep: { _ in }, model: { .turbo },
+                        isDownloaded: { isStandard || $0 == .turbo }, launchesAtLogin: { isStandard },
+                        isGranted: { _ in isStandard }
+                    ))
+                    window.updater = FakeUpdater()
+                    window.show()
+                    defer { window.close() }
+                    let nsWindow = try #require(window.window)
+                    for tab in SettingsWindow.Tab.allCases {
+                        window.select(tab)
+                        #expect(clipped(in: nsWindow).isEmpty, "\(language) \(tab): \(clipped(in: nsWindow))")
+                        save(nsWindow, "settings-\(isStandard ? "standard" : "other")-\(tab)", language)
                     }
                 }
             }

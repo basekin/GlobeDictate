@@ -10,12 +10,10 @@ final class LiveTyping {
         var audio: () -> RecordedAudio?
         var makeTyper: () -> LiveTyper
         var guess: (URL, _ language: String?, @escaping (Result<Guess, Error>) -> Void) -> Void
-        var prepare: (URL, _ position: Int, @escaping (Result<Int, Error>) -> Void) -> Void = { $2(.success($1)) }
+        var prepare: (URL, _ position: Int, @escaping (Result<PreparedText, Error>) -> Void) -> Void = { $2(.success(PreparedText(end: $1))) }
         /// The bundle identifier of the app in front, for the journal.
         var frontApp: () -> String? = { nil }
     }
-
-    static var interrupted: String { Text.typingInterrupted() }
 
     private struct Finishing {
         let live: LiveDictation
@@ -29,8 +27,8 @@ final class LiveTyping {
     /// Recordings that are over and wait for their final text.
     private var waiting: [URL: LiveDictation] = [:]
     /// Recordings whose text must not be pasted.
-    private var clipboardOnly: Set<URL> = []
-    private var isNextClipboardOnly = false
+    private var unpasted: Set<URL> = []
+    private var isNextUnpasted = false
     /// Only of dictations that are kept.
     private var journals: [URL: DictationJournal] = [:]
     private var nextJournal: DictationJournal?
@@ -53,6 +51,15 @@ final class LiveTyping {
         !waiting.isEmpty || !finishing.isEmpty || current != nil && sinceStart > 0.3
     }
 
+    /// For a text that comes in between, which would get mixed up with the keys of a dictation.
+    var phase: Phase { current != nil ? .speaking : isActive ? .ending : .none }
+
+    enum Phase {
+        case none, speaking
+        /// The final text is awaited or being typed.
+        case ending
+    }
+
     func recordingStarted(journal: DictationJournal? = nil) {
         // The model may still be busy with the recording before.
         guard conditions?.isTurnedOn == true, let audio = surroundings.audio() else { return }
@@ -72,16 +79,17 @@ final class LiveTyping {
         return current
     }
 
-    /// `mayPaste`: otherwise a text that was not typed along with the speech is left on the clipboard.
+    /// `mayPaste`: otherwise a text that was not typed along with the speech is kept for the user.
     func expectText(of recording: URL, for live: LiveDictation?, mayPaste: Bool = true, journal: DictationJournal? = nil) {
         waiting[recording] = live
         journals[recording] = journal
-        if !mayPaste { clipboardOnly.insert(recording) }
+        if !mayPaste { unpasted.insert(recording) }
     }
 
-    /// Not one more key for the recordings so far; their texts are left on the clipboard unless they
-    /// are complete.
+    /// Not one more key for the recordings so far or the waiting text; the texts are kept for the user
+    /// unless they are complete.
     func halt() {
+        inserter.haltTyping()
         current?.halt()
         waiting.values.forEach { $0.halt() }
         finishing.forEach { $0.live.halt() }
@@ -90,27 +98,27 @@ final class LiveTyping {
     /// No text will come.
     func forget(_ recording: URL) {
         waiting[recording] = nil
-        clipboardOnly.remove(recording)
+        unpasted.remove(recording)
         journals.removeValue(forKey: recording)?.close("not-transcribed")
     }
 
     /// The final text of a recording is known; `insert` follows, unless it is empty.
     func textArrived(_ text: String, of recording: URL, insert: () -> Void) {
         next = waiting.removeValue(forKey: recording)
-        isNextClipboardOnly = clipboardOnly.remove(recording) != nil
+        isNextUnpasted = unpasted.remove(recording) != nil
         nextJournal = journals.removeValue(forKey: recording)
         nextJournal?.add("final", ["text": text])
         insert()
         // Words that were typed on a guess are taken back.
         if text.isEmpty { if next != nil { self.insert("") } else { nextJournal?.close("empty") } }
         next = nil
-        isNextClipboardOnly = false
+        isNextUnpasted = false
         nextJournal = nil
     }
 
     /// Completes the text that was typed so far, or pastes it if there is none.
     func insert(_ text: String) {
-        let mayPaste = !isNextClipboardOnly, journal = nextJournal
+        let mayPaste = !isNextUnpasted, journal = nextJournal
         guard let live = next else {
             // An earlier text may still be on its way into the app.
             if finishing.isEmpty {
@@ -128,24 +136,27 @@ final class LiveTyping {
             switch result {
             case .completed: journal?.close("completed")
             case .neverStarted: deliver(text, mayPaste: mayPaste, journal)
-            // Without a text there is nothing to rescue, and the clipboard is the user's.
+            // Without a text there is nothing to rescue, and nothing to keep.
             case .interrupted:
-                if !text.isEmpty { inserter.leaveOnClipboard(text, problem: Self.interrupted) }
-                journal?.close(text.isEmpty ? "live-text-kept" : "clipboard")
+                if !text.isEmpty { inserter.keep(text, because: .interrupted) }
+                journal?.close(text.isEmpty ? "live-text-kept" : kept)
             }
             if finishing.isEmpty { runAfterTyping() }
         }
     }
 
+    /// For the journal: where a text is that was not inserted.
+    private var kept: String { inserter.unfinished == .waits ? "waiting" : "clipboard" }
+
     /// "pasted" in the journal means handed over; what the inserter meets is in the log.
     private func deliver(_ text: String, mayPaste: Bool, _ journal: DictationJournal?) {
         journal?.add("target", ["kind": "paste", "app": surroundings.frontApp() ?? "unknown"])
-        defer { journal?.close(text.isEmpty ? "empty" : mayPaste ? "pasted" : "clipboard") }
+        defer { journal?.close(text.isEmpty ? "empty" : mayPaste ? "pasted" : kept) }
         if mayPaste {
             inserter.insert(text)
         } else if !text.isEmpty {
             Log.insert.notice("not pasted: not-finished-by-user")
-            inserter.leaveOnClipboard(text, problem: Text.clipboardPaste())
+            inserter.keep(text, because: .notInserted)
         }
     }
 
@@ -162,7 +173,7 @@ final class LiveTyping {
         action?()
     }
 
-    /// Stops in the middle of a word if need be. Texts that were not completed are left on the clipboard.
+    /// Stops in the middle of a word if need be. Texts that were not completed are kept for the user.
     func quit() {
         current?.halt()
         current = nil
@@ -173,9 +184,9 @@ final class LiveTyping {
         // Their letters may still be on the way, although the final text is not known yet.
         waiting.values.forEach { $0.halt() }
         waiting = [:]
-        clipboardOnly = []
+        unpasted = []
         finishing = []
-        if !texts.isEmpty { inserter.leaveNow(texts.joined(separator: " ")) }
+        inserter.quit(leaving: texts.joined(separator: " "))
     }
 
     private var conditions: LiveConditions? {

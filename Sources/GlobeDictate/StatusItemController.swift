@@ -16,18 +16,22 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         var isModelMissing = false
         /// The model could not be loaded, and the app can check and repair its files.
         var isModelRepairable = false
+        /// A text that could not be completed waits to be typed. The text itself is never shown.
+        var waitingText = false
+        /// The name of the shortcut that types it.
+        var waitingTextShortcut: String? = ExtraShortcut.typeWaitingText.shortcut.name()
         /// Shown under the state line, one line each.
         var problems: [String] = []
     }
 
     /// The menu is about to open; `status` may still be changed.
     var onOpen: () -> Void = {}
-    var onSelectModel: (WhisperModel) -> Void = { _ in }
     var onFinishDictation: () -> Void = {}
-    var onChooseShortcut: () -> Void = {}
-    var onToggleLiveTyping: () -> Void = {}
-    var onToggleLaunchAtLogin: () -> Void = {}
-    var onCheckPermissions: () -> Void = {}
+    /// The menu has closed by then, so that the keys go to the app in front.
+    var onTypeWaitingText: () -> Void = {}
+    var onDiscardWaitingText: () -> Void = {}
+    var onQuit: () -> Void = { NSApp.terminate(nil) }
+    var onOpenSettings: () -> Void = {}
     var onRestart: () -> Void = {}
     /// To download a missing model or repair a damaged one.
     var onDownloadModel: () -> Void = {}
@@ -52,6 +56,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     let menu = NSMenu()
     private var isOpen = false
+    /// Chosen in the menu, to be done once it has closed.
+    private var typesAfterClosing = false
 
     private var watcher: IconWatcher?
 
@@ -120,6 +126,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     func menuDidClose(_ menu: NSMenu) {
         isOpen = false
+        guard typesAfterClosing else { return }
+        typesAfterClosing = false
+        // The menu is still on its way out during this call.
+        DispatchQueue.main.async { [weak self] in self?.onTypeWaitingText() }
     }
 
     private func statusChanged() {
@@ -164,19 +174,20 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         if status.isRecording, status.isHandsFree {
             menu.addItem(command(Text.menuFinishDictation(), #selector(finishDictation)))
         }
+        if status.waitingText {
+            menu.addItem(command(
+                status.waitingTextShortcut.map { Text.menuTypeWaitingText($0) } ?? Text.menuTypeWaitingTextPlain(),
+                #selector(typeWaitingText)
+            ))
+            menu.addItem(command(Text.menuDiscardWaitingText(), #selector(discardWaitingText)))
+        }
         if case .error = status.state { menu.addItem(command(Text.menuRestart(), #selector(restart))) }
         if status.isModelMissing { menu.addItem(command(Text.menuDownloadModel(), #selector(downloadModel))) }
         if status.isModelRepairable { menu.addItem(command(Text.menuRepairModel(), #selector(downloadModel))) }
         menu.addItem(.separator())
-        menu.addItem(command(Text.menuShortcut(), #selector(chooseShortcut)))
-        menu.addItem(modelItem())
-        let live = command(Text.menuLiveTyping(), #selector(toggleLiveTyping))
-        live.state = LiveTypingSetting.isOn ? .on : .off
-        menu.addItem(live)
-        let login = command(Text.menuLaunchAtLogin(), #selector(toggleLaunchAtLogin))
-        login.state = LaunchAtLogin.isEnabled ? .on : .off
-        menu.addItem(login)
-        menu.addItem(command(Text.menuCheckPermissions(), #selector(checkPermissions)))
+        let settings = command(Text.menuSettings(), #selector(openSettings))
+        settings.keyEquivalent = ","
+        menu.addItem(settings)
         menu.addItem(.separator())
         let support = command(Text.menuSupport(), #selector(openSupportPage))
         support.toolTip = Text.menuSupportWhy()
@@ -185,32 +196,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         if let version = Bundle.main.object(forInfoDictionaryKey: "GlobeDictateFullVersion") as? String {
             menu.addItem(label("Globe Dictate \(version)"))
         }
-        if let updater {
-            menu.addItem(command(Text.menuCheckForUpdates(), #selector(checkForUpdates)))
-            let automatic = command(Text.menuCheckAutomatically(), #selector(toggleAutomaticChecks))
-            automatic.state = updater.checksAutomatically ? .on : .off
-            menu.addItem(automatic)
-        }
+        if updater != nil { menu.addItem(command(Text.menuCheckForUpdates(), #selector(checkForUpdates))) }
         menu.addItem(command(Text.menuQuit(), #selector(quit)))
-    }
-
-    private func modelItem() -> NSMenuItem {
-        let submenu = NSMenu()
-        submenu.autoenablesItems = false
-        let selected = WhisperModel.selected
-        for model in WhisperModel.allCases {
-            let isDownloaded = model.isDownloaded
-            let item = command(
-                isDownloaded ? model.title : Text.menuModelNotDownloaded(model.title), #selector(selectModel(_:))
-            )
-            item.representedObject = model.rawValue
-            item.state = model == selected ? .on : .off
-            item.isEnabled = isDownloaded
-            submenu.addItem(item)
-        }
-        let item = NSMenuItem(title: Text.menuModel(), action: nil, keyEquivalent: "")
-        item.submenu = submenu
-        return item
     }
 
     private func label(_ text: String) -> NSMenuItem {
@@ -229,20 +216,17 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         return item
     }
 
-    @objc private func selectModel(_ sender: NSMenuItem) {
-        guard let name = sender.representedObject as? String, let model = WhisperModel(rawValue: name) else { return }
-        onSelectModel(model)
+    @objc private func finishDictation() { onFinishDictation() }
+    @objc private func typeWaitingText() {
+        // AppKit does not promise whether the menu closes before or after its action.
+        if isOpen { typesAfterClosing = true } else { onTypeWaitingText() }
     }
 
-    @objc private func finishDictation() { onFinishDictation() }
-    @objc private func chooseShortcut() { onChooseShortcut() }
-    @objc private func toggleLiveTyping() { onToggleLiveTyping() }
-    @objc private func toggleLaunchAtLogin() { onToggleLaunchAtLogin() }
-    @objc private func checkPermissions() { onCheckPermissions() }
+    @objc private func discardWaitingText() { onDiscardWaitingText() }
+    @objc private func openSettings() { onOpenSettings() }
     @objc private func restart() { onRestart() }
     @objc private func downloadModel() { onDownloadModel() }
     @objc private func openSupportPage() { openPage(Self.supportPage) }
     @objc private func checkForUpdates() { updater?.check() }
-    @objc private func toggleAutomaticChecks() { updater?.checksAutomatically.toggle() }
-    @objc private func quit() { NSApp.terminate(nil) }
+    @objc private func quit() { onQuit() }
 }

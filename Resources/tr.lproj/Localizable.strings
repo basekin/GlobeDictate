@@ -8,11 +8,11 @@
 "menu.restart" = "Yeniden başlat";
 "menu.downloadModel" = "Modeli indir…";
 "menu.repairModel" = "Model dosyalarını onar…";
-"menu.model" = "Model";
-"menu.modelNotDownloaded" = "%@ (indirilmedi)";
-"menu.liveTyping" = "Konuşurken yaz";
-"menu.launchAtLogin" = "Girişte başlat";
-"menu.checkPermissions" = "İzinleri kontrol et";
+"settings.model" = "Model";
+"settings.model.notDownloaded" = "%@ (indirilmedi)";
+"settings.liveTyping" = "Konuşurken yaz";
+"settings.launchAtLogin" = "Girişte başlat";
+"settings.permissions.check" = "İzinleri kontrol et";
 "menu.quit" = "Çık";
 "menu.support" = "☕ Bana bir kahve ısmarla (5 $)…";
 "menu.support.why" = "Globe Dictate ücretsiz; reklam ve izleme yok. Bir kahve, sonraki sürüme destek olur.";
@@ -21,7 +21,7 @@
 "permissions.microphone" = "Mikrofon";
 "permissions.microphone.why" = "Dikte ederken konuşmanızı kaydetmek için. Ses bu Mac'ten çıkmaz.";
 "permissions.accessibility" = "Erişilebilirlik";
-"permissions.accessibility.why" = "fn'li kısayolu fark etmek ve metni imlecin olduğu yere yazmak için. İzin yoksa böyle bir kısayol çalışmaz, metin de panoda bırakılır.";
+"permissions.accessibility.why" = "fn'li kısayolu fark etmek ve metni imlecin olduğu yere yazmak için. İzin yoksa böyle bir kısayol çalışmaz, metin de yazılamaz.";
 "permissions.granted" = "İzin verildi";
 "permissions.grant" = "İzin ver…";
 "model.cancel" = "İptal";
@@ -72,7 +72,7 @@
 "runtime.incomplete" = "Uygulama eksik; GlobeDictate'i yeniden indirip kurun";
 "runtime.noPython" = "Python ortamı yok; scripts/install_sidecar.sh çalıştırın";
 "state.handsFree" = "Dinliyor… (bitirmek için %@)";
-"menu.shortcut" = "Kısayol…";
+"settings.shortcut" = "Kısayol";
 "hotkey.noAccess" = "%@, Erişilebilirlik izni olmadan çalışmaz";
 "key.space" = "Boşluk";
 "shortcut.title" = "Globe Dictate Kısayolu";
@@ -88,8 +88,64 @@
 "shortcut.isCommand" = "%@ başka uygulamalardaki bir komutu engeller. fn, ⌃ ya da ⌥ ekleyin.";
 "menu.updateAvailable" = "Güncelleme var: %@…";
 "menu.checkForUpdates" = "Güncellemeleri denetle…";
-"menu.checkAutomatically" = "Güncellemeleri otomatik denetle";
+"settings.checkAutomatically" = "Güncellemeleri otomatik denetle";
 "update.checking" = "Güncellemeler denetleniyor…";
 "update.waiting" = "Güncelleme, dikte ya da indirme bitince başlayacak";
 "update.failed.title" = "Uygulamanın bu kopyası kendini güncelleyemiyor";
 "update.failed.body" = "Yeni sürümü github.com/basekin/GlobeDictate/releases adresinden indirip bunun yerine koyun.";
+
+/* The settings window and the waiting text */
+"menu.settings" = "Ayarlar…";
+"menu.typeWaitingText" = "Bekleyen metni yaz (%@)";
+"menu.typeWaitingText.plain" = "Bekleyen metni yaz";
+"menu.discardWaitingText" = "Bekleyen metni sil";
+"settings.title" = "Globe Dictate Ayarları";
+"settings.general" = "Genel";
+"settings.look" = "Görünüm";
+"settings.look.system" = "Sistem";
+"settings.look.light" = "Açık";
+"settings.look.dark" = "Koyu";
+"settings.explanation" = "Açıklama";
+"settings.dictation" = "Dikte";
+"settings.permissions" = "İzinler";
+"settings.permissions.missing" = "Eksik: %@";
+"settings.liveTyping.why" = "Kapalıyken metin, dikte bitince tek seferde yapıştırılır.";
+"settings.unfinished" = "Yarıda kalan metin";
+"settings.unfinished.why" = "Dikte ettiğiniz yerde tamamlanamayan metin ya %@ ile yazılmayı bekler ve panoya dokunmaz ya da kopyaladığınız şeyin yerine geçer.";
+"settings.unfinished.why.menu" = "Dikte ettiğiniz yerde tamamlanamayan metin ya menüden yazılmayı bekler ve panoya dokunmaz ya da kopyaladığınız şeyin yerine geçer.";
+"settings.unfinished.waits" = "Uygulamada beklesin";
+"settings.unfinished.clipboard" = "Panoya koy";
+"settings.corrections" = "Düzeltmeler";
+"settings.corrections.why" = "Yanlış duyulan kelimeler siz durakladıkça ya da en sonda hep birlikte düzeltilir.";
+"settings.corrections.speaking" = "Konuşurken, duraklamalarda";
+"settings.corrections.end" = "Dikte bitince";
+"settings.rest" = "Model bellekten çıksın";
+"settings.rest.why" = "Bu süre boyunca dikte etmezseniz yaklaşık 1,7 GB bellek boşalır; sonraki ilk dikte yazmaya biraz geç başlar.";
+"settings.rest.minutes15" = "15 dakika sonra";
+"settings.rest.minutes30" = "30 dakika sonra";
+"settings.rest.hour" = "1 saat sonra";
+"settings.rest.hours3" = "3 saat sonra";
+"settings.rest.never" = "Hiçbir zaman";
+
+/* A text that waits inside the app */
+"waiting.hint" = "Metin bekliyor";
+"waiting.hint.menu" = "Metin bekliyor · menüye bakın";
+"waiting.type" = "Metin bekliyor.";
+"waiting.interrupted" = "Yazma yarıda kaldı; metnin tamamı bekliyor.";
+"waiting.rest" = "Yazma yarıda kaldı; metnin kalanı bekliyor.";
+"waiting.pasteFailed" = "Metin yapıştırılamadı, bekliyor.";
+"waiting.noAccess" = "Erişilebilirlik izni yok; metin izni bekliyor.";
+"waiting.password" = "Parola alanına yazılmaz; metin hâlâ bekliyor.";
+"waiting.shortcut" = "%@ ile yazdırın.";
+"waiting.menu" = "Menüden yazdırın.";
+"waiting.quit.title" = "Bekleyen bir metin var";
+"waiting.quit.body" = "Henüz hiçbir yere yazılmadı. Kopyalarsanız panodaki içeriğin yerini alır.";
+"waiting.quit.copy" = "Metni kopyala ve çık";
+"waiting.quit.stay" = "Çıkma";
+"waiting.quit.forget" = "Metni bırak ve çık";
+
+/* Trial mode: the one question */
+"trial.title" = "Dikteleriniz bu Mac'te saklansın mı?";
+"trial.body" = "Deneme modunda her diktenin sesi ve metni 7 gün boyunca, en fazla 500 MB olarak saklanır. Bunlar bu Mac'ten hiç çıkmaz. Kapatmak için aynı şekilde “Kapan susam kapan” deyin.";
+"trial.agree" = "Sakla";
+"trial.cancel" = "Vazgeç";

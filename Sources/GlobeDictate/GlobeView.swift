@@ -25,6 +25,7 @@ final class GlobeView: GlobeCanvas {
     private(set) var press = PressTimeline(start: 0)
     private var fade = Fade(duration: GlobeView.fadeDuration)
     private var shakeStart: Double?
+    private var sign: (kind: GlobeSign, start: Double)?
     /// Set as soon as the overlay is told to go, even if the shake comes before `fadeOut`.
     var isLeaving = false
     private(set) var lastFrame: Double?
@@ -37,6 +38,7 @@ final class GlobeView: GlobeCanvas {
         motion = GlobeMotion()
         fade = Fade(duration: Self.fadeDuration)
         shakeStart = nil
+        sign = nil
         isLeaving = false
         lastFrame = nil
         voice = nil
@@ -49,6 +51,9 @@ final class GlobeView: GlobeCanvas {
     func fadeOut() {
         fade.run(to: false, at: CACurrentMediaTime())
     }
+
+    /// 0 hidden, 1 shown; in between while it fades.
+    func visibility(at now: Double) -> Float { fade.value(at: now) }
 
     /// Stops drawing and leaves an empty picture, so that nothing old flashes up next time.
     func stop() {
@@ -67,6 +72,17 @@ final class GlobeView: GlobeCanvas {
     /// "Nothing was understood": a short sideways shake.
     func shakeEmpty() {
         shakeStart = CACurrentMediaTime()
+    }
+
+    /// Turns once in the colour of `sign`, as soon as the globe is there. Returns when that is over.
+    func give(_ sign: GlobeSign) -> Double {
+        // Calm, without the waves of thinking.
+        mode = .listening
+        let now = CACurrentMediaTime()
+        press.form(at: now)
+        let start = press.frame(at: now) == nil ? now : now + PressTimeline.formingDuration
+        self.sign = (sign, start)
+        return start + GlobeSign.duration
     }
 
     /// Lets the startup animation go on to its end. Returns when the finished globe departs, the
@@ -109,6 +125,7 @@ final class GlobeView: GlobeCanvas {
             scene.radius = GlobeRenderer.dustRadius
         } else {
             scene.show(press.frame(at: now))
+            if let sign { sign.kind.apply(to: &scene, at: now - sign.start) }
         }
         return scene
     }

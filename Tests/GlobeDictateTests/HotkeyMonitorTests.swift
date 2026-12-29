@@ -18,8 +18,11 @@ private func keyEvent(_ code: UInt32, _ isDown: Bool, _ flags: CGEventFlags = .m
 
 @MainActor
 @Suite struct HotkeyMonitorTests {
-    /// The event handler keeps a pointer to the monitor, so it is never released.
-    private static let monitor = HotkeyMonitor(shortcut: controlOptionM)
+    /// The event handler keeps a pointer to the monitor, so it is never released. It gets no tap: a
+    /// real one would take the user's keys.
+    private static let monitor = HotkeyMonitor(
+        shortcut: controlOptionM, system: .init(hasAccess: { false }, startTap: { _ in false })
+    )
 
     @Test func reportedReleaseIsDoubtedOnlyWhileTypingLive() {
         for isSecure in [true, false] {
@@ -79,7 +82,10 @@ final class TapMonitorTests {
     private var taps: [ShortcutTap] = []
     private var events: [HotkeyEvent] = []
     private var changes: [HotkeyError?] = []
+    private var extras: [ExtraShortcut] = []
     private let m = KeyLayout.keyCode(of: .standard)
+    private let v = KeyLayout.keyCode(of: ExtraShortcut.typeWaitingText.shortcut)
+    private let fnControl: CGEventFlags = [.maskSecondaryFn, .maskControl]
     private lazy var monitor: HotkeyMonitor = {
         let monitor = HotkeyMonitor(shortcut: .standard, system: .init(
             hasAccess: { self.hasAccess },
@@ -90,6 +96,7 @@ final class TapMonitorTests {
             isSecureInput: { self.isSecure }, isKeyDown: { self.physicalKeys.contains($0) }, flags: { self.flags }
         ))
         monitor.onEvent = { self.events.append($0) }
+        monitor.onExtraShortcut = { self.extras.append($0) }
         monitor.onRegistrationChange = { self.changes.append($0) }
         return monitor
     }()
@@ -217,7 +224,8 @@ final class TapMonitorTests {
         let count = events.count
         #expect(await eventually { self.events.count > count + 5 })
         isNeeded = false
-        try await Task.sleep(for: .milliseconds(100))
+        // One may be on its way already, longer on a busy Mac.
+        try await Task.sleep(for: .milliseconds(400))
         let last = events.count
         try await Task.sleep(for: .milliseconds(100))
         #expect(events.count == last)
@@ -276,6 +284,108 @@ final class TapMonitorTests {
         #expect(monitor.shortcut == .standard)
         _ = await send(keyEvent(m, true))
         #expect(kinds == ["pressed"])
+    }
+
+    // MARK: Extra shortcuts
+
+    @Test func trialModeIsAlwaysWatched() async throws {
+        try monitor.start()
+        defer { monitor.unregister() }
+        #expect(await send(
+            keyEvent(m, true, fnControl), keyEvent(m, true, isRepeat: true), keyEvent(m, false, [])
+        ) == [true, true, true])
+        #expect(extras == [.trialMode] && events.isEmpty)
+        #expect(monitor.watch.otherPresses?().all == 0)
+    }
+
+    @Test func waitingTextIsWatchedOnlyWhenEnabled() async throws {
+        try monitor.start()
+        defer { monitor.unregister() }
+        #expect(await send(keyEvent(v, true), keyEvent(v, false)) == [false, false])
+        monitor.setEnabled(true, .typeWaitingText)
+        #expect(await send(keyEvent(v, true)) == [true])
+        monitor.setEnabled(false, .typeWaitingText)
+        #expect(await send(keyEvent(v, true, isRepeat: true), keyEvent(v, false)) == [true, true])
+        #expect(await send(keyEvent(v, true), keyEvent(v, false)) == [false, false])
+        #expect(extras == [.typeWaitingText])
+    }
+
+    @Test func extrasDoNothingDuringARecordingButAreSwallowed() async throws {
+        try monitor.start()
+        defer { monitor.unregister() }
+        monitor.setEnabled(true, .typeWaitingText)
+        var isRecording = true
+        monitor.needsTicks = { isRecording }
+        #expect(await send(keyEvent(v, true), keyEvent(v, false)) == [true, true])
+        #expect(await send(keyEvent(m, true, fnControl), keyEvent(m, false, fnControl)) == [true, true])
+        #expect(extras.isEmpty)
+        isRecording = false
+        _ = await send(keyEvent(v, true), keyEvent(v, false))
+        #expect(extras == [.typeWaitingText])
+    }
+
+    @Test func extrasDoNothingWhileChoosing() async throws {
+        try monitor.start()
+        defer { monitor.unregister() }
+        monitor.setEnabled(true, .typeWaitingText)
+        var captured: [UInt32] = []
+        monitor.beginCapture { code, _ in captured.append(code) }
+        _ = await send(keyEvent(v, true), keyEvent(v, false), keyEvent(m, true, fnControl), keyEvent(m, false, fnControl))
+        #expect(captured == [v, m] && extras.isEmpty)
+        monitor.endCapture()
+        _ = await send(keyEvent(v, true), keyEvent(v, false))
+        #expect(extras == [.typeWaitingText])
+    }
+
+    @Test func dictationKeepsKeysThatAnExtraHasToo() async throws {
+        try monitor.start()
+        defer { monitor.unregister() }
+        try monitor.use(ExtraShortcut.trialMode.shortcut)
+        _ = await send(keyEvent(m, true, fnControl), keyEvent(m, false, fnControl))
+        #expect(kinds.prefix(2) == ["pressed", "released"] && extras.isEmpty)
+        // Free again for the extra one.
+        try monitor.use(.standard)
+        _ = await send(keyEvent(m, true, fnControl), keyEvent(m, false, fnControl))
+        #expect(extras == [.trialMode])
+    }
+
+    /// The tap comes and goes with the permission, and the registered shortcut does not mind.
+    @Test func extrasGetATapAlthoughDictationNeedsNone() async throws {
+        hasAccess = false
+        // The event handler keeps a pointer to the monitor.
+        _ = Unmanaged.passRetained(monitor)
+        defer { monitor.unregister() }
+        // An unusual one, so that nobody misses it.
+        let withoutFn = Shortcut(character: nil, code: 79, modifiers: [.control, .option, .shift, .command])
+        try monitor.use(withoutFn)
+        #expect(taps.isEmpty)
+        hasAccess = true
+        monitor.checkAccess()
+        #expect(taps.count == 1)
+        #expect(await send(keyEvent(m, true), keyEvent(m, false)) == [false, false])
+        #expect(await send(keyEvent(m, true, fnControl), keyEvent(m, false, fnControl)) == [true, true])
+        #expect(extras == [.trialMode] && events.isEmpty)
+        // The tap does not know the shortcut, so it can answer for neither of these.
+        #expect(monitor.watch.otherPresses == nil)
+        physicalKeys = [withoutFn.code]
+        #expect(!monitor.areKeysUp)
+        physicalKeys = []
+        #expect(monitor.areKeysUp)
+
+        hasAccess = false
+        monitor.checkAccess()
+        hasAccess = true
+        canStart = false
+        monitor.checkAccess()
+        #expect(taps.count == 1)
+        canStart = true
+        monitor.checkAccess()
+        #expect(taps.count == 2 && changes.isEmpty)
+
+        // The same tap goes on when the shortcut changes.
+        try monitor.use(.standard)
+        _ = await send(keyEvent(m, true), keyEvent(m, false))
+        #expect(kinds.prefix(2) == ["pressed", "released"] && taps.count == 2)
     }
 }
 

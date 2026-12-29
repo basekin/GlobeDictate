@@ -15,8 +15,21 @@ struct GlobeScene {
     var visibility: Float = 1
     /// Of the globe from the middle of the view, in points to the right and up.
     var centre = SIMD2<Float>.zero
+    /// Added to the turning of `motion`, in radians.
+    var turn: Float = 0
+    /// A colour for the dots, and how much they take on of it, 0...1.
+    var tint = SIMD4<Float>.zero
     /// Set while the globe flies to the menu bar.
     var flight: Flight?
+    /// Set while the dots become a word, are it, or leave it.
+    var word: Word?
+
+    struct Word {
+        var shape: WordShape
+        /// How far the dots have gathered, and then how far they have left, 0...1.
+        var gathered: Float
+        var left: Float = 0
+    }
 
     struct Flight {
         /// The colour of the menu bar icon, and how far the globe has taken on its look, 0...1.
@@ -76,6 +89,7 @@ final class GlobeRenderer {
         var view: SIMD4<Float>
         var motion: SIMD4<Float>
         var glyph: SIMD4<Float>
+        var tint: SIMD4<Float>
         var regions: Regions
     }
 
@@ -90,6 +104,9 @@ final class GlobeRenderer {
     private let body: MTLRenderPipelineState
     private let veil: MTLRenderPipelineState
     private let tail: MTLRenderPipelineState
+    private let wordDots: MTLRenderPipelineState
+    private let plate: MTLRenderPipelineState
+    private let caption: MTLRenderPipelineState
     private let points: MTLBuffer
 
     init(mask: LandMask) throws {
@@ -103,6 +120,9 @@ final class GlobeRenderer {
         body = try Self.pipeline("bodyVertex", "bodyFragment", library, device)
         veil = try Self.pipeline("bodyVertex", "veilFragment", library, device, multiplies: true)
         tail = try Self.pipeline("tailVertex", "dotFragment", library, device)
+        wordDots = try Self.pipeline("dotVertex", "dotFragment", library, device, isWord: true)
+        plate = try Self.pipeline("bodyVertex", "plateFragment", library, device)
+        caption = try Self.pipeline("captionVertex", "captionFragment", library, device)
 
         let points = Self.makePoints(mask: mask)
         guard let buffer = device.makeBuffer(
@@ -113,10 +133,13 @@ final class GlobeRenderer {
 
     private static func pipeline(
         _ vertex: String, _ fragment: String, _ library: MTLLibrary, _ device: MTLDevice,
-        multiplies: Bool = false
+        multiplies: Bool = false, isWord: Bool = false
     ) throws -> MTLRenderPipelineState {
         let descriptor = MTLRenderPipelineDescriptor()
-        descriptor.vertexFunction = library.makeFunction(name: vertex)
+        let constants = MTLFunctionConstantValues()
+        var isWord = isWord
+        constants.setConstantValue(&isWord, type: .bool, index: 0)
+        descriptor.vertexFunction = try library.makeFunction(name: vertex, constantValues: constants)
         descriptor.fragmentFunction = library.makeFunction(name: fragment)
         let target = descriptor.colorAttachments[0]!
         target.pixelFormat = pixelFormat
@@ -162,7 +185,7 @@ final class GlobeRenderer {
         let half = size.x / 2
         let centre = scene.centre * scale / half
         return Uniforms(
-            rotation: GlobeProjection.rotation(rotationY: scene.motion.rotationY, tilt: startup.tilt),
+            rotation: GlobeProjection.rotation(rotationY: scene.motion.rotationY + scene.turn, tilt: startup.tilt),
             look: SIMD4(bodyStrength * startup.formed, scene.motion.thinking, opacity, scene.grain),
             startup: SIMD4(startup.looseness, startup.orbit, startup.turn, startup.fall),
             view: SIMD4(
@@ -170,6 +193,7 @@ final class GlobeRenderer {
             ),
             motion: SIMD4(scene.motion.time, centre.x, centre.y, size.x / size.y),
             glyph: SIMD4(scene.flight?.tint ?? .zero, scene.flight?.glyph ?? 0),
+            tint: scene.tint,
             regions: regions(scene.motion.voice.strengths)
         )
     }
@@ -177,6 +201,14 @@ final class GlobeRenderer {
     private static func regions(_ strengths: VoiceBands.Values) -> Regions {
         func region(_ band: Int) -> SIMD4<Float> { SIMD4(VoiceRegions.directions[band], strengths[band]) }
         return (region(0), region(1), region(2), region(3), region(4), region(5), region(6))
+    }
+
+    /// For `GlobeScene.word`. nil if there is no memory for it.
+    func makeWord(_ layout: HintLayout, scale: CGFloat) -> WordShape? {
+        let points = Array(UnsafeBufferPointer(
+            start: points.contents().bindMemory(to: Point.self, capacity: Self.pointCount), count: Self.pointCount
+        ))
+        return WordShape(layout, points: points, device: device, scale: scale)
     }
 
     /// Returns the command buffer with the frame encoded, not yet committed.
@@ -196,7 +228,18 @@ final class GlobeRenderer {
             encoder.setVertexBytes(&last, length: 4, index: 3)
             encoder.drawPrimitives(type: .point, vertexStart: 0, vertexCount: Self.tailCount)
         }
-        if scene.flight?.showsGlobe ?? true { drawGlobe(with: encoder) }
+        if let word = scene.word {
+            var uniforms = word.shape.uniforms(for: word, globeRadius: scene.radius * Float(texture.width) / 2 / scale)
+            encoder.setVertexBytes(&uniforms, length: MemoryLayout<WordShape.Uniforms>.stride, index: 4)
+            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<WordShape.Uniforms>.stride, index: 4)
+            encoder.setVertexBuffer(word.shape.places, offset: 0, index: 5)
+            drawGlobe(with: encoder, body: plate, dots: wordDots)
+            encoder.setRenderPipelineState(caption)
+            encoder.setFragmentTexture(word.shape.caption, index: 0)
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+        } else if scene.flight?.showsGlobe ?? true {
+            drawGlobe(with: encoder, body: body, dots: dots)
+        }
         // Not needed at full opacity, and a flight covers a large part of the screen.
         if uniforms.look.z < 1 {
             encoder.setRenderPipelineState(veil)
@@ -206,7 +249,9 @@ final class GlobeRenderer {
         return commands
     }
 
-    private func drawGlobe(with encoder: MTLRenderCommandEncoder) {
+    private func drawGlobe(
+        with encoder: MTLRenderCommandEncoder, body: MTLRenderPipelineState, dots: MTLRenderPipelineState
+    ) {
         encoder.setRenderPipelineState(body)
         encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         encoder.setRenderPipelineState(dots)

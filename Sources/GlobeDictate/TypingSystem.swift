@@ -53,6 +53,8 @@ struct HotkeyWatch {
     /// Presses of other keys, counted by the event tap. nil without one: then they are worked out
     /// from what the hardware reports, which for a key that the tap swallows is not documented.
     var otherPresses: (() -> (all: Int, hidden: Int))?
+    /// The key is down, but the tap kept it from the app.
+    var isSwallowed: (UInt32) -> Bool = { _ in false }
 }
 
 /// Watches the real keyboard, mouse and focus, and sends keys. Its functions may be used on the
@@ -238,6 +240,7 @@ final class TypingSystem {
         let wasPressed = earlier.map { $0.keyDowns != keyDowns } ?? false
         let isOtherKeyDown = wasPressed && (CGKeyCode(0)...127).contains {
             $0 != CGKeyCode(hotkey.code) && !Self.modifierKeys.contains(Int($0)) && calls.isKeyDown(hardware, $0)
+                && !hotkey.isSwallowed(UInt32($0))
         }
         let clicks = calls.count(hardware, .leftMouseDown) &+ calls.count(hardware, .rightMouseDown)
             &+ calls.count(hardware, .otherMouseDown)

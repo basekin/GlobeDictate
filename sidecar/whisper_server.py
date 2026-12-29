@@ -12,8 +12,9 @@ that of a final request "", and "lang" is null.
 
 "prepare": <position> hands over a recording that is still going on from that position on, in
 samples. The server finds the final text of its next piece, if there is one of some 20 s, and
-remembers it for the final request. Guesses that come meanwhile are answered before it. "end" is where the next "prepare" has to begin. It is 0 if the
-server does not know what came before.
+remembers it for the final request. Guesses that come meanwhile are answered before it. "end" is where
+the next "prepare" has to begin. It is 0 if the server does not know what came before. "settled" is
+the text of everything before "end", exactly as the final text will begin; null if that is not certain.
 """
 
 import os
@@ -42,6 +43,7 @@ import numpy as np
 from filters import (
     clean_text,
     is_said,
+    may_become_hallucination,
     repeats_itself,
     squeezes,
     within,
@@ -386,6 +388,15 @@ class Transcriber:
             self._model.decoder.meanwhile = None
             self._model.encoder.forget()
 
+    def settled(self, end: int) -> str | None:
+        """What the final text of this recording begins with: that of everything before `end`, the
+        answer of `prepare`. None if nothing is prepared up to there or it may still change."""
+        if not self._prepared or self._prepared[-1].end != end:
+            return None
+        # Joined as in `final`.
+        text = " ".join(" ".join(piece.text for piece in self._prepared).split())
+        return None if may_become_hallucination(text) else text
+
     def _lend(self, meanwhile):
         """The model to another request, which is not interrupted in turn."""
         decoder = self._model.decoder
@@ -564,6 +575,7 @@ def answer(line: bytes, transcriber: Transcriber, is_outdated=lambda: False, mea
             if not isinstance(request["prepare"], int) or request["prepare"] < 0:
                 raise ValueError('"prepare" needs a position')
             reply["end"] = transcriber.prepare(samples, request["prepare"], is_outdated, meanwhile)
+            reply["settled"] = transcriber.settled(reply["end"])
             text, language = "", None
         elif request.get("partial") is True:
             text, language, reply["clear"] = transcriber.guess(samples, request.get("lang"), is_outdated)

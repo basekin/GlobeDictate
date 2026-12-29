@@ -16,6 +16,8 @@ public struct PartialSchedule: Sendable {
         /// Positions in the whole recording.
         public var samples: Range<Int>
         public var purpose: Purpose
+        /// For how many samples it has been quiet at the end of what was heard; a breath is enough.
+        public var quiet = 0
 
         public var isGuess: Bool { if case .guess = purpose { true } else { false } }
     }
@@ -138,7 +140,9 @@ public struct PartialSchedule: Sendable {
         // The end of a word may lie in what counts as silent.
         lastPower = min(unheard.max() ?? 0, isSilent(unheard) ? Self.silence * Self.silence : .infinity)
         askedUpTo = heard
-        return Request(samples: start..<heard, purpose: .guess(inPause: isInPause))
+        let level = quiet(comparedWith: powers.max() ?? 0)
+        let quietBlocks = powers.reversed().prefix { $0 < level * level }.count
+        return Request(samples: start..<heard, purpose: .guess(inPause: isInPause), quiet: quietBlocks * Self.block)
     }
 
     /// `text` is empty if there is no usable answer, and `cost` is the time it took. After a settled

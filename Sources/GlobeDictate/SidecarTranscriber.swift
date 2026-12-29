@@ -141,9 +141,15 @@ final class SidecarTranscriber {
     }
 
     /// Hands over what was recorded from `position` on, so that the final text has less to wait for. The
-    /// answer is where to begin the next time, the same position if there was no whole piece.
-    func prepare(_ wav: URL, from position: Int, completion: @escaping (Result<Int, Error>) -> Void) {
-        send(wav, .preparation(from: position)) { completion($0.map { $0.end ?? position }) }
+    /// answer is where to begin the next time, the same position if there was no whole piece, and the
+    /// text up to there.
+    func prepare(_ wav: URL, from position: Int, completion: @escaping (Result<PreparedText, Error>) -> Void) {
+        send(wav, .preparation(from: position)) {
+            // Without an end it is not known what the text belongs to.
+            completion($0.map { reply in
+                reply.end.map { PreparedText(end: $0, text: reply.settled) } ?? PreparedText(end: position)
+            })
+        }
     }
 
     private func send(

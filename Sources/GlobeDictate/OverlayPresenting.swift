@@ -17,7 +17,15 @@ protocol OverlayPresenting: AnyObject {
     func think()
     /// Nothing was heard or understood; `hide` follows unless an earlier recording is still transcribed.
     func shakeEmpty()
+    /// A short sign in place of a text; `hide` follows.
+    func give(_ sign: GlobeSign)
+    /// Fades out, after the shake or the sign if there is one.
     func hide()
+    /// A text waits to be typed with this shortcut, or from the menu if it is nil. Shown in the place of
+    /// the globe as soon as that has nothing else to show.
+    func tellWaiting(shortcut: String?)
+    /// Nothing waits any more, or the user is just having it typed.
+    func stopTelling()
     /// Voice features, about 30 times a second while recording. The first ones after `show` mean
     /// that the microphone is live.
     func update(_ features: AudioFeatures)
@@ -32,6 +40,9 @@ final class NoOverlay: OverlayPresenting {
     func show() {}
     func think() {}
     func shakeEmpty() {}
+    func give(_ sign: GlobeSign) {}
     func hide() {}
+    func tellWaiting(shortcut: String?) {}
+    func stopTelling() {}
     func update(_ features: AudioFeatures) {}
 }

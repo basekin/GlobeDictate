@@ -112,11 +112,13 @@ final class AudioRecorderTests {
         let (blocks, features) = risingBlocks(4)
         #expect(Set(features.map(\.bands)).count == 4)
         try recorder.start()
+        // Not from the first arrival: on a busy Mac that one may be late, and the others then are closer.
+        let start = ContinuousClock.now
         captures[0].onSamples(blocks[0] + blocks[1])
         captures[0].onSamples(blocks[2] + blocks[3])
         #expect(await eventually { shown.count == 4 })
         #expect(shown == features)
-        #expect(arrivals[3] - arrivals[0] >= .milliseconds(80))
+        #expect(arrivals[3] - start >= .milliseconds(80))
         recorder.discard()
     }
 
@@ -130,7 +132,8 @@ final class AudioRecorderTests {
         let start = ContinuousClock.now
         for first in stride(from: 0, to: 18, by: 3) { captures[0].onSamples(Array(blocks[first..<first + 3].joined())) }
         #expect(await eventually { shown.last == features.last })
-        #expect(ContinuousClock.now - start < .milliseconds(250))
+        // Speaking it took 594 ms.
+        #expect(ContinuousClock.now - start < .milliseconds(450))
         #expect(shown.count <= 6)
         // In the order they were spoken, and nothing comes after the newest.
         try await Task.sleep(for: .milliseconds(200))

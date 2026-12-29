@@ -303,6 +303,84 @@ private func isError(_ state: AppState) -> Bool {
     #expect(listening.state == .listening)
 }
 
+// MARK: - Rest
+
+@Test func anIdleModelRestsAndTheAppStaysReady() {
+    var m = machine(after: .modelReady)
+    #expect(m.isModelIdle)
+    #expect(m.handle(.restDue) == [.stopSidecar])
+    #expect(m.state == .ready)
+    #expect(m.isResting && !m.isModelIdle)
+    #expect(m.handle(.restDue) == [])
+    #expect(m.handle(.modelReady) == [])
+    #expect(m.handle(.sidecarCrashed) == [])
+    #expect(m.state == .ready && m.isResting)
+}
+
+@Test func nothingButAnIdleModelRests() {
+    let machines = [
+        machine(),
+        machine(after: .recordingStarted, .recordingFinished(wav: wavA)),
+        machine(after: .modelReady, .recordingStarted),
+        machine(after: .modelReady, .recordingStarted, .recordingFinished(wav: wavA)),
+        machine(after: .modelReady, .sidecarCrashed),
+        machine(after: .sidecarCrashed, .sidecarCrashed),
+        machine(after: .modelReady, .restDue, .recordingStarted),
+        machine(after: .modelReady, .restDue, .recordingStarted, .recordingCancelled),
+    ]
+    for var m in machines {
+        let before = m.state
+        #expect(!m.isModelIdle)
+        #expect(m.handle(.restDue) == [])
+        #expect(m.state == before)
+        #expect(!m.isResting)
+    }
+}
+
+@Test func aPressAtRestRecordsAtOnceAndBringsTheModelBack() {
+    var m = machine(after: .modelReady, .restDue)
+    // The recording comes first.
+    #expect(m.handle(.recordingStarted) == [.showOverlay, .restartSidecar])
+    #expect(m.isRecording && !m.isResting)
+    var early = m
+    #expect(m.handle(.modelReady) == [])
+    #expect(m.state == .listening)
+    #expect(m.handle(.recordingFinished(wav: wavA)) == [.transcribe(wavA)])
+
+    // Released before the model is there.
+    #expect(early.handle(.recordingFinished(wav: wavA)) == [])
+    #expect(early.isWorking)
+    // Another one meanwhile does not start it again.
+    #expect(early.handle(.recordingStarted) == [.showOverlay])
+    #expect(early.handle(.recordingFinished(wav: wavB)) == [])
+    #expect(early.handle(.modelReady) == [.transcribe(wavA)])
+    #expect(early.handle(.transcriptionSucceeded(text: "bir")) == [.insert("bir"), .transcribe(wavB)])
+    #expect(early.handle(.transcriptionSucceeded(text: "iki")) == [.insert("iki"), .hideOverlay])
+    #expect(early.isModelIdle)
+}
+
+@Test func aShortTapAtRestLoadsTheModelWithoutMore() {
+    var m = machine(after: .modelReady, .restDue, .recordingStarted)
+    #expect(m.handle(.recordingCancelled) == [.hideOverlay])
+    #expect(m.handle(.modelReady) == [])
+    #expect(m.isModelIdle)
+    #expect(m.handle(.restDue) == [.stopSidecar])
+}
+
+@Test func aFailedStartAfterARestIsTreatedAsAnyOther() {
+    var m = machine(after: .modelReady, .restDue, .recordingStarted, .recordingFinished(wav: wavA))
+    #expect(m.handle(.sidecarCrashed) == [.restartSidecar])
+    #expect(m.handle(.sidecarCrashed) == [.deleteFile(wavA), .hideOverlay])
+    #expect(isError(m.state))
+}
+
+@Test func userRestartEndsTheRest() {
+    var m = machine(after: .modelReady, .restDue)
+    #expect(m.handle(.userRestart) == [.restartSidecar])
+    #expect(m.state == .loading && !m.isResting)
+    #expect(m.handle(.recordingStarted) == [.showOverlay])
+}
+
 // MARK: - Late events
 
 @Test func lateModelReadyIsIgnored() {

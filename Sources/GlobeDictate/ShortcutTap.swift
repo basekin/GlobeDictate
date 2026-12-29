@@ -2,7 +2,7 @@ import AppKit
 import GlobeDictateCore
 import os
 
-/// Sees every key event before the focused app does, and keeps the shortcut's key from it.
+/// Sees every key event before the focused app does, and keeps the keys of the shortcuts from it.
 ///
 /// The system waits for the callback before it delivers a key, so the callback has a thread of its
 /// own and does next to nothing. No key is ever logged or kept.
@@ -21,7 +21,9 @@ final class ShortcutTap {
     }
 
     var isHeld: Bool { filter.withLock { $0.isHeld } }
-    /// Keys the user pressed that were not the shortcut.
+    /// Whether the key is down, but was kept from the app.
+    func isSwallowed(_ code: UInt32) -> Bool { filter.withLock { $0.isSwallowed(code) } }
+    /// Keys the user pressed that were not a shortcut.
     /// `hidden`: those of them that may only have been missed.
     var otherKeyPresses: (all: Int, hidden: Int) { filter.withLock { ($0.otherKeyPresses, $0.hiddenKeyPresses) } }
 

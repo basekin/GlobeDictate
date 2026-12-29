@@ -16,9 +16,12 @@ private final class FakeRecording: RecordedAudio, @unchecked Sendable {
     func samples(from start: Int) -> [Float] {
         lock.withLock {
             wasReadOnMain = wasReadOnMain || Thread.isMainThread
-            return [Float](repeating: 0.1, count: recorded - start)
+            return (start..<recorded).map { silence.contains($0) ? 0 : 0.1 }
         }
     }
+
+    /// Nobody speaks there.
+    var silence = 0..<0
 }
 
 /// A terminal that collects what is typed.
@@ -81,16 +84,19 @@ final class LiveDictationTests {
     private var canBegin = true
     private var asked: [(wav: URL, language: String?, answer: (Result<Guess, Error>) -> Void)] = []
     private var typed: [String] = []
-    private var prepared: [(wav: URL, position: Int, answer: (Result<Int, Error>) -> Void)] = []
+    private var prepared: [(wav: URL, position: Int, answer: (Result<PreparedText, Error>) -> Void)] = []
 
     private func makeDictation() -> LiveDictation {
         LiveDictation(audio: audio, typer: text.makeTyper(), surroundings: .init(
             canGuess: { self.canGuess },
             guess: { self.asked.append(($0, $1, $2)) },
             prepare: { self.prepared.append(($0, $1, $2)) },
-            canBegin: { self.canBegin }
+            canBegin: { self.canBegin },
+            correctsWhileSpeaking: { self.correctsWhileSpeaking }
         ))
     }
+
+    private var correctsWhileSpeaking = true
 
     private let text = TypedText()
 
@@ -112,8 +118,9 @@ final class LiveDictationTests {
         let dictation = makeDictation()
         var answered = 0
         // Without a pause a segment ends after 24 s.
-        func speak(until condition: @escaping () -> Bool) async {
-            #expect(await eventually {
+        func speak(until condition: @escaping () -> Bool) async throws {
+            // What follows looks at what was waited for.
+            try #require(await eventually(timeout: 15) {
                 if condition() { return true }
                 if self.asked.count > answered {
                     answered = self.asked.count
@@ -124,28 +131,83 @@ final class LiveDictationTests {
             })
         }
         recorded = 10 * 16_000
-        await speak { self.prepared.count == 1 }
+        try await speak { self.prepared.count == 1 }
         #expect(prepared[0].position == 0)
-        #expect(try Data(contentsOf: prepared[0].wav).count > 36 * 32_000)
+        #expect(try Data(contentsOf: prepared[0].wav).count > 28 * 32_000)
         // The guesses do not wait for it, and there is only one preparation at a time.
         let count = asked.count
-        await speak { self.asked.count > count + 3 }
+        try await speak { self.asked.count > count + 3 }
         #expect(prepared.count == 1)
-        prepared[0].answer(.success(20 * 16_000))
+        prepared[0].answer(.success(PreparedText(end: 20 * 16_000)))
         #expect(!FileManager.default.fileExists(atPath: prepared[0].wav.path))
         // The next one begins where the first one ended, once there is enough again.
-        await speak { self.prepared.count == 2 }
+        try await speak { self.prepared.count == 2 }
         #expect(prepared[1].position == 20 * 16_000)
         // Nothing was ready: again a little later.
         let before = recorded
-        prepared[1].answer(.success(20 * 16_000))
-        await speak { self.prepared.count == 3 }
+        prepared[1].answer(.success(PreparedText(end: 20 * 16_000)))
+        try await speak { self.prepared.count == 3 }
         #expect(prepared[2].position == 20 * 16_000 && recorded >= before + 5 * 16_000)
         // The server was started again and knows nothing of it: all over again.
-        prepared[2].answer(.success(0))
-        await speak { self.prepared.count == 4 }
+        prepared[2].answer(.success(PreparedText(end: 0)))
+        try await speak { self.prepared.count == 4 }
         #expect(prepared[3].position == 0)
-        #expect(try Data(contentsOf: prepared[3].wav).count > 70 * 32_000)
+        #expect(try Data(contentsOf: prepared[3].wav).count > 58 * 32_000)
+        dictation.stopGuessing()
+    }
+
+    /// The text that is settled while the user speaks replaces the guesses at it, if that is chosen.
+    @Test(arguments: [true, false])
+    func settledTextCorrectsTheGuessesWhileSpeaking(isChosen: Bool) async {
+        correctsWhileSpeaking = isChosen
+        let dictation = makeDictation()
+        var answered = 0
+        func speak(until condition: @escaping () -> Bool) async {
+            #expect(await eventually {
+                if condition() { return true }
+                if self.asked.count > answered {
+                    answered = self.asked.count
+                    self.asked.last?.answer(.success(Guess(text: "bir iki üç", language: "tr")))
+                }
+                self.recorded += 8_000
+                return false
+            })
+        }
+        recorded = 10 * 16_000
+        // By then the first segment has ended, somewhere in the second half of 24 s.
+        await speak { self.prepared.count == 1 }
+        prepared[0].answer(.success(PreparedText(end: 10 * 16_000, text: "Dört iki üç")))
+        let count = asked.count
+        await speak { self.asked.count > count + 3 }
+        LiveTyper.queue.sync {}
+        #expect(text.value.hasPrefix(isChosen ? "Dört iki üç bir" : "bir iki üç bir"))
+        dictation.stopGuessing()
+    }
+
+    /// After a change of language no word of the guesses is in the settled text. The segment that ended
+    /// in the silence before the end of the piece tells where it belongs.
+    @Test func settledTextWithOtherWordsIsPlacedByTheSilence() async {
+        audio.silence = 11 * 16_000..<12 * 16_000
+        let dictation = makeDictation()
+        var answered = 0
+        func speak(until condition: @escaping () -> Bool) async {
+            #expect(await eventually {
+                if condition() { return true }
+                if self.asked.count > answered {
+                    answered = self.asked.count
+                    self.asked.last?.answer(.success(Guess(text: "bir iki üç", language: "tr")))
+                }
+                self.recorded += 1_600
+                return false
+            })
+        }
+        recorded = 16_000
+        await speak { self.prepared.count == 1 }
+        prepared[0].answer(.success(PreparedText(end: 12 * 16_000 + 800, text: "One two three four")))
+        let count = asked.count
+        await speak { self.asked.count > count + 3 }
+        LiveTyper.queue.sync {}
+        #expect(text.value.hasPrefix("One two three four bir"))
         dictation.stopGuessing()
     }
 
@@ -254,9 +316,12 @@ final class LiveTypingTests {
     private var conditions = LiveConditions(
         isTurnedOn: true, isModelFree: true, hasAccess: true, isSecureInput: false, isOwnAppActive: false, isEarlierTextDone: false
     )
-    private lazy var inserter = TextInserter(pasteboard: pasteboard, system: .init(
+    private var unfinished = UnfinishedText.clipboard
+    private let handover = WaitingText.Handover(name: .init("local.test.waiting.\(UUID().uuidString)"))
+    private lazy var inserter = TextInserter(pasteboard: pasteboard, waitingText: WaitingText(handover: handover), system: .init(
         isTrusted: { true }, isOwnAppActive: { false }, areHotkeyKeysUp: { self.areKeysUp },
-        paste: { self.pasted.append(self.pasteboard.string(forType: .string) ?? ""); return true }
+        paste: { self.pasted.append(self.pasteboard.string(forType: .string) ?? ""); return true },
+        unfinished: { self.unfinished }
     ))
     private lazy var live = LiveTyping(inserter: inserter, surroundings: .init(
         conditions: { self.conditions }, audio: { self.audio }, makeTyper: { self.text.makeTyper() },
@@ -272,6 +337,7 @@ final class LiveTypingTests {
     deinit {
         wavs.forEach { try? FileManager.default.removeItem(at: $0) }
         pasteboard.releaseGlobally()
+        NSPasteboard(name: handover.name).releaseGlobally()
     }
 
     /// Two agreeing guesses.
@@ -382,7 +448,7 @@ final class LiveTypingTests {
         #expect(await eventually { self.text.value == "bir" })
         text.click()
         end(with: "bir iki")
-        #expect(await eventually { self.problems == [LiveTyping.interrupted] })
+        #expect(await eventually { self.problems == [Text.typingInterrupted()] })
         #expect(pasteboard.string(forType: .string) == "bir iki")
         #expect(text.value == "bir" && pasted.isEmpty)
     }
@@ -503,7 +569,7 @@ final class LiveTypingTests {
         #expect(await eventually { self.text.value == "me" })
         live.halt()
         end(with: "Merhaba.", mayPaste: false)
-        #expect(await eventually { self.problems == [LiveTyping.interrupted] })
+        #expect(await eventually { self.problems == [Text.typingInterrupted()] })
         text.releaseLetters()
         #expect(text.value == "me" && pasted.isEmpty)
         #expect(pasteboard.string(forType: .string) == "Merhaba.")
@@ -644,6 +710,47 @@ final class LiveTypingTests {
         text.releaseLetters()
         #expect(text.value == "me")
         #expect(pasteboard.string(forType: .string) == (isTextKnown ? "Merhaba." : "eski"))
+    }
+
+    /// With the other setting, the clipboard stays as it is in each of these cases.
+    @Test func textThatIsNotCompletedWaitsInTheApp() async throws {
+        unfinished = .waits
+        inserter.onProblem = { self.problems.append($0) }
+        inserter.onWaiting = { self.problems.append($0) }
+        var closed: DictationJournal?
+        let journal = DictationJournal(date: .now, details: [:]) { closed = $0 }
+        #expect(live.phase == .none)
+        live.recordingStarted(journal: journal)
+        #expect(live.phase == .speaking)
+        await speak("bir")
+        #expect(await eventually { self.text.value == "bir" })
+        text.click()
+        live.expectText(of: wav, for: live.recordingEnded(), journal: journal)
+        #expect(live.phase == .ending)
+        live.textArrived("bir iki", of: wav) { live.insert("bir iki") }
+        #expect(await eventually { self.problems == [TextInserter.Reason.interrupted.whileWaiting(for: "fn+V")] })
+        #expect(await eventually { closed != nil })
+        #expect(live.phase == .none)
+        #expect(try events(journal).last?["result"] as? String == "waiting")
+        #expect(inserter.waitingText.text == "bir iki")
+        // Nobody ended this one.
+        conditions.isTurnedOn = false
+        end(with: "üç", mayPaste: false)
+        #expect(await eventually { self.problems.last == TextInserter.Reason.notInserted.whileWaiting(for: "fn+V") })
+        #expect(inserter.waitingText.text == "bir iki üç")
+        #expect(pasted.isEmpty && pasteboard.string(forType: .string) == "eski")
+    }
+
+    @Test func quittingHandsTheTextToTheNextRun() async {
+        unfinished = .waits
+        live.recordingStarted()
+        await speak("bir")
+        #expect(await eventually { self.text.value == "bir" })
+        end(with: "bir iki")
+        live.quit()
+        #expect(pasteboard.string(forType: .string) == "eski")
+        let next = WaitingText(handover: handover)
+        #expect(next.takeOver() && next.text == "bir iki")
     }
 
     @Test func quittingWithoutAFinalTextLeavesTheClipboardAlone() async {

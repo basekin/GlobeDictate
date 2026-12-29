@@ -527,6 +527,47 @@ class TranscriberTests(unittest.TestCase):
         self.transcriber.final(audio)
         self.assertEqual(len(answers), 2)
 
+    def test_the_final_text_begins_with_the_settled_one(self):
+        audio = self.sentences(9)
+        self.text = lambda first, last, options: f" {first}  bis {last}. "
+        self.assertEqual(self.transcriber.prepare(audio[: 700 * 512], 0), 0)
+        self.assertIsNone(self.transcriber.settled(0))
+        settled = []
+        end = 0
+        for _ in range(2):
+            end = self.transcriber.prepare(audio[end:], end)
+            settled.append(self.transcriber.settled(end))
+        self.assertEqual(settled, ["0 bis 790.", "0 bis 790. 790 bis 1590."])
+        # No further piece: the same text for the same end.
+        self.assertEqual(self.transcriber.prepare(audio[end:], end), end)
+        self.assertEqual(self.transcriber.settled(end), settled[1])
+        self.assertTrue(self.transcriber.final(audio)[0].startswith(settled[1] + " "))
+        self.assertIsNone(self.transcriber.settled(end))
+
+    def test_nothing_is_settled_that_may_still_change(self):
+        audio = self.sentences(9)
+        end = self.transcriber.prepare(audio, 0)
+        self.assertIsNone(self.transcriber.settled(self.transcriber.prepare(audio, end + 512)))  # a gap
+        # Alone it would be dropped from the final text.
+        self.transcriber._prepared[0] = self.transcriber._prepared[0]._replace(text="Thank you.")
+        self.assertIsNone(self.transcriber.settled(end))
+        self.transcriber._prepared[0] = self.transcriber._prepared[0]._replace(text="")
+        self.assertEqual(self.transcriber.settled(end), "")
+
+    def test_the_answer_to_a_preparation_has_the_settled_text(self):
+        from whisper_server import answer
+
+        fake = types.SimpleNamespace(prepare=lambda *arguments: 640, settled=lambda end: f"up to {end}")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "a.wav"
+            with wave.open(str(path), "wb") as wav:
+                wav.setnchannels(1)
+                wav.setsampwidth(2)
+                wav.setframerate(16000)
+                wav.writeframes(bytes(3200))
+            reply = answer(json.dumps({"id": 1, "wav": str(path), "prepare": 0}).encode(), fake)
+        self.assertEqual((reply["text"], reply["end"], reply["settled"]), ("", 640, "up to 640"))
+
     def test_pieces_of_another_recording_are_not_used(self):
         audio = self.sentences(9)
         self.transcriber.prepare(audio, 0)

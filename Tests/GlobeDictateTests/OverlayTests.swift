@@ -127,6 +127,76 @@ private func holdMain(milliseconds: Double) { Thread.sleep(forTimeInterval: mill
         #expect(ContinuousClock.now - start < .milliseconds(300))
     }
 
+    @Test(arguments: [GlobeSign.opened, .closed]) func signIsShownBeforeHiding(_ sign: GlobeSign) async {
+        // Not on the screen: nothing to show, and nothing to wait for.
+        panel.give(sign)
+        #expect(!panel.isVisible)
+        panel.show()
+        panel.think()
+        let start = ContinuousClock.now
+        panel.give(sign)
+        panel.hide()
+        #expect(await eventually { !panel.isVisible && globe.isPaused })
+        #expect(ContinuousClock.now - start > .seconds(GlobeSign.duration))
+        // A dictation does not wait for it, and starts without the colour.
+        panel.show()
+        panel.give(sign)
+        panel.hide()
+        panel.show()
+        #expect(globe.nextScene(at: CACurrentMediaTime() + 1).tint == .zero)
+        let next = ContinuousClock.now
+        panel.hide()
+        #expect(await eventually { !panel.isVisible })
+        #expect(ContinuousClock.now - next < .milliseconds(600))
+    }
+
+    // MARK: - Hint for a waiting text
+
+    /// It waits for the globe, takes its place, and never takes focus or clicks.
+    @Test func hintFollowsTheGlobe() async throws {
+        panel.show()
+        panel.tellWaiting(shortcut: "fn+V")
+        #expect(panel.hint == nil)
+        panel.think()
+        panel.hide()
+        #expect(await eventually { panel.hint?.isVisible == true })
+        let hint = try #require(panel.hint)
+        #expect(!hint.isKeyWindow && !hint.canBecomeKey && !hint.canBecomeMain && hint.ignoresMouseEvents && !NSApp.isActive)
+        #expect(await eventually { !panel.isVisible && globe.isPaused })
+        // No drawing once it stands still.
+        #expect(await eventually { !hint.isDrawing })
+        #expect(hint.isVisible)
+        // The same again changes nothing.
+        panel.tellWaiting(shortcut: "fn+V")
+        #expect(panel.hint === hint && !hint.isDrawing)
+        panel.stopTelling()
+        #expect(hint.isDrawing)
+        #expect(await eventually { !hint.isVisible && panel.hint == nil })
+    }
+
+    @Test(arguments: [false, true]) func dictationReplacesTheHintAtOnce(isLeaving: Bool) async throws {
+        panel.tellWaiting(shortcut: nil)
+        let hint = try #require(panel.hint)
+        #expect(hint.isVisible)
+        if isLeaving { panel.stopTelling() }
+        panel.show()
+        #expect(!hint.isVisible && !hint.isDrawing && panel.hint == nil)
+        #expect(panel.isVisible && panel.mode == .listening)
+        panel.hide()
+        #expect(await eventually { !panel.isVisible })
+        // It has been told.
+        #expect(panel.hint == nil)
+    }
+
+    @Test func hintIsNotShownIfNothingWaitsAnyMore() async {
+        panel.show()
+        panel.tellWaiting(shortcut: "fn+V")
+        panel.stopTelling()
+        panel.hide()
+        #expect(await eventually { !panel.isVisible })
+        #expect(panel.hint == nil)
+    }
+
     private var isDust: Bool { globe.press.frame(at: CACurrentMediaTime()) != nil }
 
     @Test func dustBecomesTheGlobeWithTheFirstAudio() async throws {
@@ -449,7 +519,8 @@ private func holdMain(milliseconds: Double) { Thread.sleep(forTimeInterval: mill
 
     @Test(.enabled("needs a menu bar item that can be seen") { try await realSite() != nil })
     func realItemIsAPlaceToLand() async throws {
-        let site = try #require(await Self.realSite())
+        // Something may have covered the menu bar since the condition was checked.
+        guard let site = try await Self.realSite() else { return }
         #expect(site.screen.frame.maxY - site.centre.y < 40)
         #expect(site.tint == .one || site.tint == .zero)
         #expect(site.radius == MenuIconRenderer.globeRadius)
@@ -610,8 +681,7 @@ private func holdMain(milliseconds: Double) { Thread.sleep(forTimeInterval: mill
         let globe = try coverage(renderer.image(MenuIconLook()))
         #expect(try coverage(image) < 0.8 * globe)
         animator.follow(.flying)
-        try await Task.sleep(for: .milliseconds(500))
-        #expect(try coverage(image) == 0)
+        #expect(await eventually(timeout: 3) { (try? coverage(image)) == 0 })
         animator.follow(.arrived)
         #expect(try coverage(image) > 0.9 * globe)
         #expect(await eventually(timeout: 1) { animator.framesPerSecond == MenuIconAnimator.spinFramesPerSecond })

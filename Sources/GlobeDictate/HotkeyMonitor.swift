@@ -18,12 +18,17 @@ enum HotkeyError: LocalizedError, Equatable {
     }
 }
 
-/// Reports presses and releases of the shortcut. Main thread only; must live as long as the app.
+/// Reports presses and releases of the shortcut, and presses of the extra ones. Main thread only; must
+/// live as long as the app.
 ///
 /// There are two ways to notice it, and one is in use at a time. A shortcut with fn needs an event
 /// tap and with it the Accessibility permission. All others are registered with the system. While
 /// such a key is held, it is also registered with fewer modifiers: if a modifier is released
 /// first, the repeating key would otherwise be typed into the focused app.
+///
+/// The extra shortcuts always need the tap. So there can be one although the shortcut is registered
+/// with the system, which then works with or without it: a tap alone does not say how the shortcut
+/// arrives, `shortcut.needsEventTap` does.
 final class HotkeyMonitor {
     /// What it needs from the system; replaced in tests.
     struct System {
@@ -35,9 +40,11 @@ final class HotkeyMonitor {
     }
 
     var onEvent: (HotkeyEvent) -> Void = { _ in }
+    /// Once for each press, but not during a recording and not while a shortcut is chosen.
+    var onExtraShortcut: (ExtraShortcut) -> Void = { _ in }
     /// Whether synthetic keys may have been on their way at that time.
     var isTypingLive: (TimeInterval) -> Bool = { _ in false }
-    /// Whether `.tick` events are needed although the key is up.
+    /// Whether `.tick` events are needed although the key is up: a recording is going on.
     var needsTicks: () -> Bool = { false }
     /// The shortcut stopped working (non-nil) or works again (nil): after a keyboard layout change,
     /// a retry, or a change of the Accessibility permission.
@@ -50,6 +57,8 @@ final class HotkeyMonitor {
 
     private(set) var shortcut: Shortcut
     private var keyCode: UInt32
+    /// Watched whenever there is a tap. The keys of all others go to the app.
+    private var enabledExtras: Set<ExtraShortcut> = [.trialMode]
     private let system: System
     /// How often the hotkey was pressed so far. Read on other threads too.
     private let pressCount = OSAllocatedUnfairLock(initialState: 0)
@@ -102,6 +111,14 @@ final class HotkeyMonitor {
         if !isRegistered, onCapture == nil { registerAgain() }
     }
 
+    /// Whether the extra shortcut is watched, from the next key on. If the user has chosen the same
+    /// keys for dictation, they stay with dictation.
+    func setEnabled(_ isEnabled: Bool, _ extra: ExtraShortcut) {
+        guard isEnabled != enabledExtras.contains(extra) else { return }
+        if isEnabled { enabledExtras.insert(extra) } else { enabledExtras.remove(extra) }
+        updateTap()
+    }
+
     func unregister() {
         if let hotkey { UnregisterEventHotKey(hotkey) }
         hotkey = nil
@@ -118,14 +135,17 @@ final class HotkeyMonitor {
     var watch: HotkeyWatch {
         HotkeyWatch(
             code: keyCode, presses: { [pressCount] in pressCount.withLock { $0 } },
-            otherPresses: tap.map { tap in { tap.otherKeyPresses } }
+            // For the tap, a registered shortcut is a key like any other.
+            otherPresses: shortcut.needsEventTap ? tap.map { tap in { tap.otherKeyPresses } } : nil,
+            isSwallowed: { [tap] in tap?.isSwallowed($0) ?? false }
         )
     }
 
-    /// Whether a paste command would arrive as such. The tap keeps a held key from the app anyway.
+    /// Whether a paste command would arrive as such. The tap keeps a held key from the app anyway,
+    /// if the shortcut comes through it.
     var areKeysUp: Bool {
         system.flags().isDisjoint(with: [.maskControl, .maskAlternate, .maskShift, .maskSecondaryFn])
-            && (tap != nil || !system.isKeyDown(keyCode))
+            && (shortcut.needsEventTap && tap != nil || !system.isKeyDown(keyCode))
     }
 
     // MARK: - Choosing another shortcut
@@ -160,10 +180,14 @@ final class HotkeyMonitor {
         if shortcut.needsEventTap {
             try registerTap()
         } else {
-            unregister()
+            // The layout was just looked at.
+            layoutChangedDuringPress = false
+            endPress()
+            // Only for the extra shortcuts, whose trouble must not get in the way of dictation.
+            try? registerTap()
             try registerHotkey()
         }
-        Log.hotkey.notice("registered, \(self.tap == nil ? "hotkey" : "event tap", privacy: .public)")
+        Log.hotkey.notice("registered, \(self.shortcut.needsEventTap ? "event tap" : "hotkey", privacy: .public)")
     }
 
     private func registerAgain() {
@@ -180,8 +204,12 @@ final class HotkeyMonitor {
             layoutChangedDuringPress = true
             return
         }
-        guard onCapture == nil, !isRegistered || KeyLayout.keyCode(of: shortcut) != keyCode else { return }
-        registerAgain()
+        guard onCapture == nil else { return }
+        if !isRegistered || KeyLayout.keyCode(of: shortcut) != keyCode {
+            registerAgain()
+        } else {
+            updateTap()
+        }
     }
 
     // MARK: - Event tap
@@ -193,8 +221,8 @@ final class HotkeyMonitor {
             tap = nil
             throw HotkeyError.noAccess(shortcut)
         }
-        if let tap {
-            tap.change { [keyCode, shortcut] in $0.watch(code: keyCode, modifiers: shortcut.modifiers) }
+        if tap != nil {
+            updateTap()
         } else if !startTap() {
             // Tried again every second, so not logged for good.
             Log.hotkey.debug("the event tap could not be created")
@@ -204,15 +232,31 @@ final class HotkeyMonitor {
 
     private func startTap() -> Bool {
         guard system.hasAccess() else { return false }
-        let new = ShortcutTap(ShortcutFilter(code: keyCode, modifiers: shortcut.modifiers), hasAccess: system.hasAccess)
+        let new = ShortcutTap(ShortcutFilter(), hasAccess: system.hasAccess)
         new.onEvent = { [weak self, weak new] event, time in
             guard let self, let new, tap === new else { return }
             handle(event, at: time)
         }
+        watchKeys(with: new)
         guard system.startTap(new) else { return false }
         tap = new
         watchAccess()
         return true
+    }
+
+    private func updateTap() {
+        if let tap { watchKeys(with: tap) }
+    }
+
+    private func watchKeys(with tap: ShortcutTap) {
+        let main = shortcut.needsEventTap ? ShortcutFilter.Key(code: keyCode, modifiers: shortcut.modifiers) : nil
+        // Looked up here, so that the tap has nothing to do with layouts.
+        let extras = ExtraShortcut.allCases.filter(enabledExtras.contains).map {
+            (extra: $0, key: ShortcutFilter.Key(
+                code: KeyLayout.keyCode(of: $0.shortcut), modifiers: $0.shortcut.modifiers
+            ))
+        }
+        tap.change { $0.watch(main, extras: extras) }
     }
 
     /// macOS does not say when the permission is given or taken away. A tap must not outlive it: it
@@ -233,8 +277,9 @@ final class HotkeyMonitor {
             self.tap = nil
             Log.hotkey.error("Accessibility access is gone")
             if shortcut.needsEventTap { onRegistrationChange(.noAccess(shortcut)) }
-        } else if hasAccess, onCapture == nil, shortcut.needsEventTap {
-            registerAgain()
+        } else if hasAccess, onCapture == nil {
+            // Without the tap, a registered shortcut works all the same, so there is nothing to report.
+            if shortcut.needsEventTap { registerAgain() } else { try? registerTap() }
         }
     }
 
@@ -251,6 +296,9 @@ final class HotkeyMonitor {
         case .released:
             press?.hotkeyReleased()
             onEvent(.released(at: time))
+        case .extra(let extra):
+            guard onCapture == nil, !needsTicks() else { return }
+            onExtraShortcut(extra)
         }
     }
 

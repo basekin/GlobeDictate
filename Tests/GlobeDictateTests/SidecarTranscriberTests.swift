@@ -1,4 +1,5 @@
 import Foundation
+import GlobeDictateCore
 import Testing
 @testable import GlobeDictate
 
@@ -104,26 +105,31 @@ final class SidecarTranscriberTests {
             \(Self.ready)
             read first
             [[ "$first" == *'"prepare":320000'* && "$first" != *partial* ]] || exit 1
-            echo '{"id": 1, "text": "", "lang": null, "ms": 5, "end": 640000}'
+            echo '{"id": 1, "text": "", "lang": null, "ms": 5, "end": 640000, "settled": "Bir iki."}'
             read second
             read guess
             echo '{"id": 3, "text": "bir", "lang": "tr", "ms": 5}'
             sleep 0.2
             echo '{"id": 2, "error": "bad"}'
+            read third
+            echo '{"id": 4, "text": "", "lang": null, "ms": 5, "end": 0, "settled": null}'
             cat >/dev/null
             """)
         t.start()
         #expect(await eventually { self.readyCount == 1 })
-        var ends: [Int?] = []
+        let first = PreparedText(end: 640_000, text: "Bir iki.")
+        var ends: [PreparedText?] = []
         t.prepare(wav, from: 320_000) { ends.append(try? $0.get()) }
         t.prepare(wav, from: 320_000) { ends.append(try? $0.get()) }  // refused, one at a time
-        #expect(await eventually { ends == [nil, 640_000] })
+        #expect(await eventually { ends == [nil, first] })
         // A guess may be asked for meanwhile.
         var guess: Guess?
         t.prepare(wav, from: 640_000) { ends.append(try? $0.get()) }
         t.guess(wav, language: nil) { guess = try? $0.get() }
         #expect(await eventually { guess?.text == "bir" && ends.count == 2 })
-        #expect(await eventually { ends == [nil, 640_000, nil] })
+        #expect(await eventually { ends == [nil, first, nil] })
+        t.prepare(wav, from: 640_000) { ends.append(try? $0.get()) }
+        #expect(await eventually { ends == [nil, first, nil, PreparedText(end: 0)] })
         #expect(crashCount == 0)
         t.stop()
     }
@@ -268,6 +274,20 @@ final class SidecarTranscriberTests {
         #expect(await eventually { kill(first, 0) != 0 && kill(second, 0) != 0 })
         try await Task.sleep(for: .milliseconds(600))
         #expect(crashCount == 0)
+    }
+
+    /// As after a rest: the loading takes longer than any reply may.
+    @Test func theTimeForAReplyBeginsOnceTheServerIsReady() async throws {
+        let t = try makeTranscriber("""
+            sleep 0.8; \(Self.ready); read line; echo '{"id": 1, "text": "bir", "lang": "tr", "ms": 5}'; cat >/dev/null
+            """, replyTimeout: 0.5)
+        var text: String?
+        t.onReady = { t.transcribe(self.wav) { text = try? $0.get() } }
+        t.start()
+        #expect(await eventually { text == "bir" })
+        t.stop()
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(crashCount == 0 && t.failureReason == nil)
     }
 
     @Test func sendingToADeadServerDoesNotEndTheApp() async throws {

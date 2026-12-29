@@ -148,12 +148,26 @@ final class LiveTyper {
     /// Fewer letters on the screen do not prove that a stop is over.
     private static let fewestToResume = 12
     private static let mostLooks = 20
+    /// A correction far back that could not be proven while the user spoke is not tried more often in a
+    /// row; the end decides. Each try has waited for the screen, and they are a while apart, so it is
+    /// not the same late screen that refuses them all.
+    private static let mostRefusals = 3
+    private static let restAfterRefusal = 1.0
+    /// More is not deleted while the user speaks: it would take longer than about 6 s, in which a return
+    /// sends half a text. A mistake further back waits for the end, and what is behind it is corrected
+    /// without it. So that it does not come to that, a shorter silence is a pause once this much waits.
+    static let mostDeletionsWhileSpeaking = 800
+    private static let pressingDeletions = 300
+    private static let shortPause = 0.1
 
     /// Shared by all typers, so that one dictation is finished before the next is begun.
     static let queue = DispatchQueue(label: "local.globedictate.typing", qos: .userInteractive)
 
     /// Set before the first use; nil unless dictations are kept.
     var journal: DictationJournal?
+    /// Set before the first use: a mistake further back than `LiveTypingPlan.maxDeletions` is corrected
+    /// in a pause of the speech, not only at the end.
+    var correctsWhileSpeaking = false
 
     private let system: System
     private let isHalted = OSAllocatedUnfairLock(initialState: false)
@@ -183,14 +197,19 @@ final class LiveTyper {
     private var scrollsAtLastLetter: UInt32?
     /// How much was typed when; the last second or so.
     private var progress: [(time: TimeInterval, count: Int)] = []
+    private var refusals = 0
+    private var refusedAt = -Double.infinity
+    /// What corrections of the last moments replaced: a terminal may still show it.
+    private var replacedLately: [(time: TimeInterval, text: String)] = []
 
     init(system: System) {
         self.system = system
     }
 
     /// Makes the text in the app equal to `target`: corrects it at once, and spreads the letters to
-    /// add over `time`, when the next text is expected.
-    func update(to target: String, within time: TimeInterval) {
+    /// add over `time`, when the next text is expected. `inPause`: nobody speaks right now. `quiet`: for
+    /// how long it has been quiet, which may be shorter than a pause.
+    func update(to target: String, within time: TimeInterval, inPause: Bool = false, quiet: TimeInterval = 0) {
         Self.queue.async { [self] in
             guard !target.isEmpty else { return }
             guard begin() else { return noteHeld("not-begun", target) }
@@ -198,6 +217,12 @@ final class LiveTyper {
             noteScreen()
             // The letters that wait go on, and the next guess or the end corrects.
             var target = target
+            if correctsWhileSpeaking, plan.isFarBehind(target) {
+                if correct(toward: target, inPause: inPause, quiet: quiet) { return }
+                // Until there is a pause, or for good if it is too far back, the text goes on behind it.
+                guard let longer = plan.appended(toward: target) else { return noteHeld("correction-waits", target) }
+                target = longer
+            }
             if plan.edit(toward: target).map({ $0.deletions > 0 }) ?? false {
                 if hasLostLetters() { return noteHeld("letters-lost", target) }
                 if isWheelTurned {
@@ -504,7 +529,13 @@ final class LiveTyper {
         guard let earlier = surroundings else { return false }
         let typed = plan.typed
         let old = progress.last { $0.time <= system.now() - Self.longestLag }?.count ?? 0
-        if ScreenText.hasLost(typed, on: screen, earlier: earlier, arrived: ScreenText.length(typed.prefix(old))) { return true }
+        if ScreenText.hasLost(typed, on: screen, earlier: earlier, arrived: ScreenText.length(typed.prefix(old))) {
+            // A screen that is only late shows what a correction has just replaced, or a part of it.
+            let since = system.now() - Self.longestLag
+            return !replacedLately.contains {
+                $0.time >= since && !ScreenText.hasLost($0.text, on: screen, earlier: earlier, arrived: ScreenText.length($0.text.prefix(old)))
+            }
+        }
         if case .whole(let found) = view(screen) { surroundings = found }
         return false
     }
@@ -561,6 +592,54 @@ final class LiveTyper {
         }
     }
 
+    /// In a pause of the speech: writes everything anew from a mistake far back on, if all that has to
+    /// be deleted for it is certainly ours. False if nothing was done, so that the new words can go on.
+    private func correct(toward whole: String, inPause: Bool, quiet: TimeInterval) -> Bool {
+        guard inPause || quiet >= Self.shortPause else { return false }
+        var target = whole, edit = TextEdit(from: plan.typed, to: whole)
+        if edit.deletions > Self.mostDeletionsWhileSpeaking {
+            // The oldest part waits for the end. What is behind it does not, or ever more would wait.
+            noteHeld("correction-too-long", whole)
+            guard let part = plan.appended(toward: whole, limit: Self.mostDeletionsWhileSpeaking) else { return false }
+            target = part
+            edit = TextEdit(from: plan.typed, to: part)
+            guard edit.deletions > LiveTypingPlan.maxDeletions else { return false }
+        }
+        guard inPause || edit.deletions >= Self.pressingDeletions else { return false }
+        guard refusals < Self.mostRefusals, system.now() - refusedAt >= Self.restAfterRefusal else { return false }
+        guard isProven(edit) else {
+            refusals += 1
+            refusedAt = system.now()
+            journal?.add("correction", ["word": "unproven", "deleted": edit.deletions, "typed": edit.insertion.count])
+            return false
+        }
+        refusals = 0
+        // The letters under way are part of what is written now.
+        flow += 1
+        self.target = target
+        journal?.add("correction", [
+            "word": "begun", "deleted": edit.deletions, "typed": edit.insertion.count, "whole": target == whole,
+        ])
+        // If it is held up, the next guess or the end goes on from there.
+        if !perform(edit) { journal?.add("correction", ["word": "held-up", "left": TextEdit(from: plan.typed, to: target).insertion.count]) }
+        pace = LetterPace()
+        return true
+    }
+
+    /// The proof that a long correction at the end needs, without its exceptions and without waiting
+    /// for the wheel: the text element holds every letter to delete before the caret, or the screen of
+    /// the terminal shows the next ones behind those before them. Nothing is stopped if not.
+    private func isProven(_ edit: TextEdit) -> Bool {
+        guard let place, disturbance() == nil else { return false }
+        let gone = plan.typed.suffix(edit.deletions)
+        if place.target == .textField { return textBeforeCaret(is: String(gone)) == true }
+        // The look waits for a screen that is late, and one that shows all of it has lost nothing.
+        guard ScreenText.isDeletableBlindly(gone), !isWheelTurned, isNextInSight(of: edit.deletions) == true else { return false }
+        // The whole of it, as at the end.
+        if edit.deletions == plan.count { replaced = replaced ?? plan.typed }
+        return true
+    }
+
     /// False if it was stopped on the way.
     private func perform(_ edit: TextEdit, isFinal: Bool = false) -> Bool {
         guard delete(edit.deletions, isFinal: isFinal) else { return false }
@@ -575,6 +654,10 @@ final class LiveTyper {
         let limit = isFinal ? Self.finalPatience : Self.patience
         var patience = limit
         let whole = plan.typed, isLong = count > LiveTypingPlan.maxDeletions, isInTerminal = place?.target == .terminal
+        if count > 0, isInTerminal, !isFinal {
+            replacedLately.removeAll { $0.time < system.now() - Self.longestLag }
+            replacedLately.append((system.now(), whole))
+        }
         var scrolls = system.input(nil).scrolls
         for deleted in 0..<count {
             if deleted % LiveTypingPlan.maxDeletions == 0 {
@@ -622,6 +705,8 @@ final class LiveTyper {
     private func didDelete() {
         if let journal, let letter = plan.last { journal.deleted(String(letter)) }
         plan.didDelete()
+        // What is typed in its place is new, and a terminal may not show it yet.
+        for index in progress.indices where progress[index].count > plan.count { progress[index].count = plan.count }
     }
 
     private func noteProgress() {

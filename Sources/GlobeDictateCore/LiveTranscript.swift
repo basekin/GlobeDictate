@@ -13,9 +13,20 @@ import Foundation
 /// speech, or for three guesses in a row if they are not far, as correcting them deletes everything
 /// after them. No correction deletes more than `LiveTypingPlan.maxDeletions`; a word further back
 /// stays as it is, and the text goes on at its end.
+///
+/// The exception is the final text of the beginning of the recording, if it is known while the user
+/// still speaks (`fix`): it replaces the settled segments from their first other word on, however
+/// far back that is. Whoever types the text decides when so much may be deleted.
 public struct LiveTranscript: Sendable {
     /// What should be in the user's app now.
-    public var text: String { settled.isEmpty || shown.isEmpty ? settled + shown : settled + " " + shown }
+    public var text: String {
+        guard let correction else { return live }
+        let rest = settled.split(separator: " ").dropFirst(correction.replaced).map(String.init)
+        return Self.joined((correction.words + rest).joined(separator: " "), shown)
+    }
+
+    /// The same without the final text of the beginning.
+    private var live: String { Self.joined(settled, shown) }
 
     private static let cheapDeletions = 12
     /// The limit for a case or punctuation mark that keeps coming.
@@ -25,6 +36,14 @@ public struct LiveTranscript: Sendable {
 
     /// So many words at the end of a segment may be others than the ones shown.
     private static let longestUnclearEnd = 3
+    /// So many equal words in a row show where the final text of the beginning ends in the segments.
+    private static let wordsAtSeam = 2
+    /// The last words of the final text may be others than the ones shown; so many are left for the next time.
+    private static let longestOpenEnd = 12
+    /// A segment and the final text do not end at the same word.
+    private static let seamSlack = 2
+    /// A segment that ends so little behind the final text ends with the same word, if it was quiet until there.
+    private static let seamLag = 1_600
 
     /// The text of the finished segments.
     private var settled = ""
@@ -40,6 +59,12 @@ public struct LiveTranscript: Sendable {
     private var respelling: (place: Int, word: String, count: Int)?
     /// The first word of the segment as a guess had it that also heard what came before.
     private var opening: String?
+    /// Where the settled segments end in the recording, in samples, and how many words were settled by then.
+    private var marks: [(position: Int, words: Int)] = []
+    /// The final text of the recording up to `end`, until the segments are settled that far.
+    private var prepared: (words: [String], end: Int, quietFrom: Int?)?
+    /// What stands in place of so many settled words: the final text of them.
+    private var correction: (replaced: Int, words: [String])?
 
     /// Why a guess brought nothing new although it is longer. The words are for the journal.
     public enum Hold: String, Sendable {
@@ -210,7 +235,79 @@ public struct LiveTranscript: Sendable {
     /// Its end lies in the past, so the words shown after it belong to the next segment already. The
     /// guesses that had both know better how one leads to the other: whether a sentence ends there
     /// or only a comma follows. Without them, and without a pause, the last punctuation is made up.
-    public mutating func settle(_ final: String, atPause: Bool) {
+    ///
+    /// `position`: where it ends in the recording, in samples; needed for `fix`.
+    public mutating func settle(_ final: String, atPause: Bool, at position: Int? = nil) {
+        settleSegment(final, atPause: atPause)
+        guard let position else { return }
+        marks.append((position, settled.split(separator: " ").count))
+        correct()
+    }
+
+    /// The final text of the recording from its beginning up to `end`, in samples. It takes the place
+    /// of the settled segments from the first word on that is another one; before that word, case and
+    /// punctuation stay as they were shown, as correcting them would delete everything after them.
+    /// If the segments are not settled that far, it waits until they are.
+    ///
+    /// `quietFrom`: nobody spoke from there to `end`. A segment that ends in that silence ends with the
+    /// same word, which tells the place where the words do not: after a change of language the
+    /// guesses have others.
+    public mutating func fix(_ final: String, upTo end: Int, quietFrom: Int? = nil) {
+        let words = TypableText.clean(final).split(separator: " ").map(String.init)
+        guard !words.isEmpty, end > prepared?.end ?? 0 else { return }
+        prepared = (words, end, quietFrom)
+        correct()
+    }
+
+    /// The final text may not begin with what `fix` got: nothing more is corrected with it. What is
+    /// corrected stays, as the end compares all of it with the final text anyway.
+    public mutating func doubt() {
+        prepared = nil
+    }
+
+    private mutating func correct() {
+        guard let prepared else { return }
+        guard let after = marks.firstIndex(where: { $0.position >= prepared.end }) else { return correctAtSilence() }
+        let old = settled.split(separator: " ").map(String.init), final = prepared.words
+        let oldKeys = old.map(\.wordKey), finalKeys = final.map(\.wordKey)
+        // The final text ends in this segment. Equal words elsewhere are not its end.
+        let earliest = max(Self.wordsAtSeam, correction?.replaced ?? 0, (after > 0 ? marks[after - 1].words : 0) - Self.seamSlack)
+        let latest = min(old.count, marks[after].words + Self.seamSlack)
+        guard earliest <= latest else { return }
+        for taken in stride(from: final.count, through: max(Self.wordsAtSeam, final.count - Self.longestOpenEnd), by: -1) {
+            let seam = finalKeys[(taken - Self.wordsAtSeam)..<taken]
+            let places = (earliest...latest).filter { oldKeys[($0 - Self.wordsAtSeam)..<$0].elementsEqual(seam) }
+            // Twice in one segment: one of them would lose words or double them.
+            guard places.count == 1, let replaced = places.first else { continue }
+            // What an earlier correction made of the beginning, and the words since as they are shown.
+            let shown = correction.map { $0.words + old[$0.replaced..<replaced] } ?? Array(old[..<replaced])
+            let same = commonPrefixCount(shown.map(\.wordKey), Array(finalKeys[..<taken]))
+            if same < taken || same < shown.count {
+                correction = (replaced, Array(shown[..<same] + final[same..<taken]))
+            } else if correction != nil {
+                correction = (replaced, shown)
+            }
+            self.prepared = nil
+            marks.removeFirst(after)
+            return
+        }
+        correctAtSilence()
+    }
+
+    /// Without equal words: the segment that ends in the silence before the end of the final text.
+    private mutating func correctAtSilence() {
+        guard let prepared, let quietFrom = prepared.quietFrom,
+              let mark = marks.firstIndex(where: { (quietFrom...prepared.end + Self.seamLag).contains($0.position) }),
+              marks[mark].words >= correction?.replaced ?? 0 else { return }
+        let old = settled.split(separator: " ").map(String.init), final = prepared.words, replaced = marks[mark].words
+        let shown = correction.map { $0.words + old[$0.replaced..<replaced] } ?? Array(old[..<replaced])
+        let same = commonPrefixCount(shown.map(\.wordKey), final.map(\.wordKey))
+        if same < final.count || same < shown.count { correction = (replaced, Array(shown[..<same] + final[same...])) }
+        self.prepared = nil
+        marks.removeFirst(mark)
+    }
+
+    private mutating func settleSegment(_ final: String, atPause: Bool) {
         var final = opened(TypableText.clean(final).split(separator: " ").map(String.init))
         opening = nil
         previousGuess = []
@@ -218,7 +315,7 @@ public struct LiveTranscript: Sendable {
         respelling = nil
         let old = words
         guard !final.isEmpty else {
-            settled = text
+            settled = live
             shown = ""
             return
         }
@@ -231,11 +328,11 @@ public struct LiveTranscript: Sendable {
         let clean = final.joined(separator: " ")
         var ended = !rest.isEmpty ? clean : !atPause || Self.isCutOff(final[final.count - 1]) ? Self.withoutEnding(clean) : clean
 
-        let new = LiveTranscript(settled: ended, shown: rest).text
+        let new = Self.joined(ended, rest)
         if TextEdit(from: shown, to: new).deletions > LiveTypingPlan.maxDeletions {
             // Too much to correct. The final text decides.
             if let joined = LiveTypingPlan.joined(shown, with: new), joined.hasSuffix(rest) {
-                settled = LiveTranscript(settled: settled, shown: String(joined.dropLast(rest.count)).trimmingCharacters(in: .whitespaces)).text
+                settled = Self.joined(settled, String(joined.dropLast(rest.count)).trimmingCharacters(in: .whitespaces))
                 shown = rest
                 if rest.isEmpty { isAfterPause = true }
                 return
@@ -243,7 +340,7 @@ public struct LiveTranscript: Sendable {
             let kept = old[..<end].joined(separator: " ")
             ended = rest.isEmpty ? kept + ended.dropFirst(Self.withoutEnding(ended).count) : kept
         }
-        settled = LiveTranscript(settled: settled, shown: ended).text
+        settled = Self.joined(settled, ended)
         shown = rest
         if rest.isEmpty { isAfterPause = true }
     }
@@ -263,9 +360,8 @@ public struct LiveTranscript: Sendable {
         return left <= longestUnclearEnd ? min(shown.count, common[equal].old + 1 + left) : nil
     }
 
-    private init(settled: String, shown: String) {
-        self.settled = settled
-        self.shown = shown
+    private static func joined(_ first: String, _ second: String) -> String {
+        first.isEmpty || second.isEmpty ? first + second : first + " " + second
     }
 
     /// `limit`: how much may be deleted only for case and punctuation.

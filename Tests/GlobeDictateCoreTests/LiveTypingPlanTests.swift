@@ -365,3 +365,31 @@ private let good = LiveConditions(
         #expect(!conditions.allowTyping)
     }
 }
+
+/// A mistake far back waits for a pause; the new words follow what is typed, also after half a word.
+@Test func newWordsFollowWhatIsTypedWhileAMistakeFarBackWaits() {
+    let middle = (1...20).map { "word\($0)" }.joined(separator: " ")
+    var plan = LiveTypingPlan()
+    plan.didType("wrong start here \(middle) las")
+    let target = "the right beginning \(middle) last one"
+    #expect(plan.isFarBehind(target))
+    #expect(plan.edit(toward: target) == nil)
+    #expect(plan.appended(toward: target) == "wrong start here \(middle) last one")
+    #expect(!plan.isFarBehind("wrong start here \(middle) last one"))
+    plan.stop()
+    #expect(!plan.isFarBehind(target) && plan.appended(toward: target) == nil)
+}
+
+/// A mistake that is too far back for good: what is behind it is corrected from the first place within
+/// the limit where both texts have the same words, so that none is doubled or lost.
+@Test func textBehindAMistakeTooFarBackIsCorrectedWithoutIt() {
+    let early = (1...40).map { "early\($0)" }.joined(separator: " "), late = (1...20).map { "late\($0)" }.joined(separator: " ")
+    var plan = LiveTypingPlan()
+    plan.didType("wrong start here \(early) a bad middle \(late) las")
+    let target = "the right beginning \(early) one good center \(late) last one"
+    // Nothing within 80 letters but the end; within 300, the middle as well.
+    #expect(plan.appended(toward: target) == "wrong start here \(early) a bad middle \(late) last one")
+    #expect(plan.appended(toward: target, limit: 300) == "wrong start here \(early) one good center \(late) last one")
+    #expect(plan.appended(toward: target, limit: 2_000) == "wrong start here \(early) one good center \(late) last one")
+}
+

@@ -14,6 +14,14 @@ final class OverlayPanel: NSPanel {
     private let renderer: GlobeRenderer
     private let globe: GlobeView
     private(set) var flight: FlightPanel?
+    /// On the screen, maybe leaving already.
+    private(set) var hint: WaitingHint?
+    /// To be told once the globe is not needed any more.
+    private var pendingHint: PendingHint?
+
+    private struct PendingHint {
+        var shortcut: String?
+    }
     private var startupPhase = StartupPhase.cancelled {
         didSet { if startupPhase != oldValue { onStartup(startupPhase) } }
     }
@@ -21,7 +29,8 @@ final class OverlayPanel: NSPanel {
     private var generation = 0
     /// Changes with every show only: the first frame of a panel that is already leaving still counts.
     private var showCount = 0
-    private var shakeEnd = 0.0
+    /// When the shake or the sign is over.
+    private var gestureEnd = 0.0
     private(set) var isShown = false
 
     init(renderer: GlobeRenderer) {
@@ -46,14 +55,15 @@ final class OverlayPanel: NSPanel {
     /// Plays the startup animation at the bottom centre, the place it flies off from.
     func showStartup() { appear(.startup, size: Self.startupSize) }
 
-    /// Fades out, after the shake if there is one.
+    /// Fades out, after the shake or the sign if there is one.
     func hide() {
         guard isShown else { return }
         isShown = false
         generation += 1
         endStartup()
         globe.isLeaving = true
-        after(max(0, shakeEnd - CACurrentMediaTime())) { [self] in
+        after(max(0, gestureEnd - CACurrentMediaTime())) { [self] in
+            if showPendingHint() { return }
             globe.fadeOut()
             after(GlobeView.fadeDuration) { [self] in
                 removeAtOnce()
@@ -70,7 +80,8 @@ final class OverlayPanel: NSPanel {
         // An interrupted startup takes the panel off the screen, but its picture was just there.
         let wasVisible = isVisible
         endStartup()
-        shakeEnd = 0
+        hint?.remove()
+        gestureEnd = 0
         isShown = true
         // The last picture must not flash up in the new place. Not quite 0, because the system may
         // stop drawing a window that cannot be seen.
@@ -108,6 +119,7 @@ final class OverlayPanel: NSPanel {
         after(departure + StartupFlight.duration + StartupFlight.tailDuration - CACurrentMediaTime()) { [self] in
             isShown = false
             endStartup()
+            showPendingHint()
         }
     }
 
@@ -120,6 +132,32 @@ final class OverlayPanel: NSPanel {
             removeAtOnce()
         }
         if startupPhase != .arrived { startupPhase = .cancelled }
+    }
+
+    // MARK: - Hint for a waiting text
+
+    /// True if the hint takes the dots of the globe on the screen, which then needs no farewell.
+    @discardableResult
+    private func showPendingHint() -> Bool {
+        guard let pending = pendingHint, let screen = isVisible ? screen : NSScreen.main ?? NSScreen.screens.first
+        else { return false }
+        pendingHint = nil
+        let isReduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let takesGlobe = isVisible && mode != .startup && !isReduced
+        let hint = WaitingHint(
+            shortcut: pending.shortcut, renderer: renderer, globe: takesGlobe ? globe : nil, screen: screen,
+            isReduced: isReduced, onFirstFrame: takesGlobe ? whileThisIsShown { $0.removeAtOnce() } : {}
+        )
+        guard let hint else { return false }
+        self.hint?.remove()
+        self.hint = hint
+        hint.onRemoved = { [weak self, weak hint] in
+            if let self, self.hint === hint { self.hint = nil }
+        }
+        hint.show()
+        // While the display sleeps there is no first frame.
+        if takesGlobe { after(0.5) { [self] in removeAtOnce() } }
+        return takesGlobe
     }
 
     private func removeAtOnce() {
@@ -162,7 +200,24 @@ extension OverlayPanel: OverlayPresenting {
     func shakeEmpty() {
         guard isShown, mode == .thinking else { return }
         globe.shakeEmpty()
-        shakeEnd = CACurrentMediaTime() + GlobeView.shakeDuration
+        gestureEnd = CACurrentMediaTime() + GlobeView.shakeDuration
+    }
+
+    func give(_ sign: GlobeSign) {
+        guard isShown, mode != .startup else { return }
+        gestureEnd = globe.give(sign)
+    }
+
+    func tellWaiting(shortcut: String?) {
+        // Told already.
+        if let hint, hint.isStaying, hint.shortcut == shortcut { return }
+        pendingHint = PendingHint(shortcut: shortcut)
+        if !isShown { showPendingHint() }
+    }
+
+    func stopTelling() {
+        pendingHint = nil
+        hint?.leave(atOnce: true)
     }
 
     func update(_ features: AudioFeatures) { globe.update(features: features) }

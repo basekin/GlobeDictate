@@ -57,6 +57,14 @@ def without_hallucination(text: str) -> str:
     return "" if not key or key in _HALLUCINATION_KEYS else text
 
 
+def may_become_hallucination(text: str) -> bool:
+    """Whether `without_hallucination` drops the text, or might once more words follow it."""
+    if not text:
+        return False
+    words = _comparison_key(text).split()
+    return any(phrase.split()[: len(words)] == words for phrase in _HALLUCINATION_KEYS)
+
+
 def without_credits(segments: list[dict]) -> list[dict]:
     """Drop the end of a video that Whisper hears after the speech, or instead of unclear speech."""
     if not segments:

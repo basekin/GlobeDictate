@@ -11,11 +11,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let hotkeyMonitor = HotkeyMonitor(shortcut: ShortcutSetting.shortcut)
     private let recorder = AudioRecorder()
     private let transcriber = SidecarTranscriber(model: WhisperModel.selected.rawValue)
-    private let presence = UserPresence()
-    private lazy var inserter = TextInserter(system: .init(
-        isUserAway: { [presence] in MainActor.assumeIsolated { presence.isAway } },
-        areHotkeyKeysUp: { [hotkeyMonitor] in hotkeyMonitor.areKeysUp }
+    private lazy var modelRest = ModelRestTimer(.init(
+        isBusy: { [weak self] in self?.isDictating == true },
+        rest: { [weak self] in self?.send(.restDue) }
     ))
+    private let presence = UserPresence()
+    private lazy var inserter: TextInserter = TextInserter(system: .init(
+        isUserAway: { [presence] in MainActor.assumeIsolated { presence.isAway } },
+        areHotkeyKeysUp: { [hotkeyMonitor] in hotkeyMonitor.areKeysUp },
+        dictation: { [weak self] in MainActor.assumeIsolated { self?.liveTyping.phase ?? .none } },
+        waitingShortcut: { [weak self] in MainActor.assumeIsolated { self?.waitingShortcut } },
+        typing: { [hotkeyMonitor] in TypingSystem(hotkey: hotkeyMonitor.watch).typerSystem }
+    ))
+    /// Holds for as long as the text waits.
+    private var waitingProblem: String?
     private let mask = LandMask.bundled()
     private lazy var statusItem = StatusItemController(mask: mask)
     private let permissionsWindow = PermissionsWindow()
@@ -28,6 +37,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.hotkeyMonitor.beginCapture(onCapture)
         },
         endCapture: { [hotkeyMonitor] in hotkeyMonitor.endCapture() }
+    ))
+    private lazy var settingsWindow = SettingsWindow(.init(
+        waitingTextShortcut: { [weak self] in self?.waitingShortcut },
+        shortcut: { [hotkeyMonitor] in hotkeyMonitor.shortcut.name() }
     ))
     private let modelWindow = ModelWindow(downloader: ModelDownloader())
     /// Nothing works until the user has downloaded the model or chosen one that is there.
@@ -52,6 +65,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         frontApp: { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
     ))
 
+    private lazy var trialListener = TrialListener(surroundings: .init(
+        isAllowed: { [weak self] in self?.mayListenForPhrase ?? false },
+        isReady: { [weak self] in self?.machine.isModelIdle ?? false },
+        whenReady: { [weak self] in self?.wakeModel(then: $0) },
+        // A guess, as a dictation that ends meanwhile makes the server give it up.
+        transcribe: { [transcriber] wav, language, completion in
+            transcriber.guess(wav, language: language) { completion($0.map(\.text)) }
+        },
+        overlay: { [weak self] in self?.overlay ?? NoOverlay() }
+    ))
+    /// Called once the model can be used.
+    private var modelWaiters: [() -> Void] = []
+
     private let keeper = DictationKeeper()
     /// Of the recording under way; nil unless the user has switched keeping on by hand.
     private var journal: DictationJournal?
@@ -67,6 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Life cycle
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.appearance = Look.selected.appearance
         TemporaryRecordings.deleteAll()
         keeper.cleanUp()
         dictationProblem = MessageAfterRestart.take()
@@ -77,6 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } catch {
             hotkeyProblem = error.localizedDescription
         }
+        inserter.takeOverWaitingText()
         if isModelMissing {
             showModelWindow()
         } else {
@@ -91,6 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The first steps that make sense only once there is a model.
     private func startWithModel() {
+        modelRest.used()
         transcriber.start()
         if !Permission.allGranted { showPermissions() }
     }
@@ -129,9 +158,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Whether quitting now would lose something the user has said.
     private var isDictating: Bool {
         recorder.isRecording || hotkey.isActive || machine.isWorking || liveTyping.isActive || !inserter.isIdle
+            || trialListener.isActive
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        trialListener.cancel()
         recorder.discard()
         transcriber.stop()
         inserter.restoreNow()
@@ -149,6 +180,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             overlay.onStartup = { [weak self] phase in self?.statusItem.follow(phase) }
             overlay.landingSite = { [weak self] in self?.statusItem.landingSite }
             if !isModelMissing { overlay.playStartup() }
+            // Taken over from the last run, before there was a globe.
+            if !inserter.waitingText.isEmpty { overlay.tellWaiting(shortcut: waitingShortcut) }
         } catch {
             Log.app.error("no overlay: \(error, privacy: .public)")
         }
@@ -184,9 +217,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         transcriber.onReady = { [weak self] in self?.send(.modelReady) }
         transcriber.onCrash = { [weak self] in self?.send(.sidecarCrashed) }
-        inserter.onMissingPermission = { [weak self] in
-            self?.report(Text.noAccessibility())
-            self?.showPermissions()
+        hotkeyMonitor.onExtraShortcut = { [weak self] extra in
+            switch extra {
+            case .typeWaitingText: self?.typeWaitingText()
+            case .trialMode: self?.trialListener.press()
+            }
+        }
+        inserter.onMissingPermission = { [weak self] in self?.showPermissions() }
+        inserter.onWaiting = { [weak self] message in
+            guard let self else { return }
+            waitingProblem = message
+            overlay.tellWaiting(shortcut: waitingShortcut)
+            updateStatus()
+        }
+        inserter.waitingText.onChange = { [weak self] isWaiting in
+            guard let self else { return }
+            hotkeyMonitor.setEnabled(isWaiting, .typeWaitingText)
+            if !isWaiting {
+                waitingProblem = nil
+                overlay.stopTelling()
+            }
+            updateStatus()
         }
         inserter.onProblem = { [weak self] problem in self?.report(problem) }
         permissionsWindow.onGranted = { [weak self] permission in
@@ -198,12 +249,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         modelWindow.onFinished = { [weak self] in self?.modelArrived() }
         statusItem.onDownloadModel = { [weak self] in self?.showModelWindow() }
         statusItem.onOpen = { [weak self] in self?.hotkeyMonitor.retryRegistration() }
-        statusItem.onSelectModel = { [weak self] model in self?.select(model) }
         statusItem.onFinishDictation = { [weak self] in self?.endDictation() }
-        statusItem.onChooseShortcut = { [weak self] in self?.shortcutWindow.show() }
-        statusItem.onToggleLiveTyping = { LiveTypingSetting.isOn.toggle() }
-        statusItem.onToggleLaunchAtLogin = { [weak self] in self?.toggleLaunchAtLogin() }
-        statusItem.onCheckPermissions = { [weak self] in self?.showPermissions() }
+        statusItem.onOpenSettings = { [weak self] in self?.settingsWindow.show() }
+        // The other settings are read when they are needed.
+        settingsWindow.onChange = { [weak self] in
+            NSApp.appearance = Look.selected.appearance
+            self?.updateStatus()
+        }
+        settingsWindow.onChooseShortcut = { [weak self] in self?.shortcutWindow.show() }
+        settingsWindow.onSelectModel = { [weak self] model in self?.select(model) }
+        settingsWindow.onToggleLaunchAtLogin = { [weak self] in self?.toggleLaunchAtLogin() }
+        settingsWindow.onCheckPermissions = { [weak self] in self?.showPermissions() }
+        settingsWindow.updater = updater
+        statusItem.onTypeWaitingText = { [weak self] in self?.typeWaitingText() }
+        statusItem.onDiscardWaitingText = { [weak self] in self?.inserter.discardWaitingText() }
+        statusItem.onQuit = { [weak self] in
+            if let self, !QuitQuestion.allowsQuitting(inserter) { return }
+            NSApp.terminate(nil)
+        }
         statusItem.onRestart = { [weak self] in self?.send(.userRestart) }
         statusItem.updater = updater
         restartGate.isBusy = { [weak self] in
@@ -257,7 +320,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let previous = machine.state
         while !waitingEvents.isEmpty {
             let effects = machine.handle(waitingEvents.removeFirst())
-            if !machine.isRecording { overlay.think() }
+            if !machine.isRecording, !trialListener.isListening { overlay.think() }
             effects.forEach(run)
             if case .error = machine.state, recorder.isRecording {
                 // Nothing will become of it, but a kept dictation needs its sound.
@@ -274,15 +337,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Log.app.notice("state: \(String(describing: self.machine.state), privacy: .public)")
         }
         if machine.state != previous, !machine.isWorking { keeper.dictationEnded() }
+        modelRest.update(isIdle: machine.isModelIdle)
         updateActivity()
         updateStatus()
+        if machine.isModelIdle {
+            let waiters = modelWaiters
+            modelWaiters = []
+            waiters.forEach { $0() }
+        }
+    }
+
+    /// Only while there is no dictation, which would bring the model back by itself.
+    private func wakeModel(then step: @escaping () -> Void) {
+        modelWaiters.append(step)
+        if machine.isResting { send(.userRestart) }
+    }
+
+    private var mayListenForPhrase: Bool {
+        machine.state == .ready && !isDictating && !isModelMissing && !presence.isAway
+            && Permission.microphone.isGranted
     }
 
     private func run(_ effect: AppEffect) {
         switch effect {
-        case .transcribe(let wav): transcribe(wav)
+        case .transcribe(let wav):
+            modelRest.used()
+            transcribe(wav)
         case .insert(let text): liveTyping.insert(text)
         case .restartSidecar: transcriber.start()
+        case .stopSidecar:
+            Log.app.notice("the model rests")
+            transcriber.stop()
         case .deleteFile(let wav):
             liveTyping.forget(wav)
             TemporaryRecordings.delete(wav)
@@ -344,6 +429,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Ends a recording that the shortcut would have to end. Its text is not pasted.
     private func endDictation() {
+        trialListener.cancel()
         perform(hotkey.stop())
     }
 
@@ -356,6 +442,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func startRecording() {
+        trialListener.cancel()
         guard !presence.isAway else { return }
         guard !isModelMissing, !isModelRepairable else {
             showModelWindow()
@@ -456,6 +543,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Another model was there after all; a download under way may go on.
         let isFirstStart = isModelMissing
         isModelMissing = false
+        modelRest.used()
         send(.userRestart)
         if isFirstStart {
             modelWindow.closeIfIdle()
@@ -482,16 +570,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateStatus()
     }
 
+    private func typeWaitingText() {
+        // At once, not only when the whole text is there. If it goes on waiting, the hint comes back.
+        overlay.stopTelling()
+        inserter.typeWaitingText()
+    }
+
+    /// nil if its keys are those for dictation. By key, as the same keys can have another `character`.
+    private var waitingShortcut: String? {
+        let extra = ExtraShortcut.typeWaitingText.shortcut, own = hotkeyMonitor.shortcut
+        return own.code == extra.code && own.modifiers == extra.modifiers ? nil : extra.name()
+    }
+
     private func updateStatus() {
         var state = machine.state
-        var problems = [dictationProblem]
+        var problems = [dictationProblem, waitingProblem]
         if let reason = transcriber.failureReason {
             if case .error = state { state = .error(reason) } else { problems.append(reason) }
         }
         statusItem.status = StatusItemController.Status(
             state: state, isRecording: machine.isRecording, isHandsFree: hotkey.isHandsFree,
             shortcut: hotkeyMonitor.shortcut.name(), shortcutProblem: hotkeyProblem, isModelMissing: isModelMissing,
-            isModelRepairable: isModelRepairable, problems: problems.compactMap { $0 }
+            isModelRepairable: isModelRepairable, waitingText: !inserter.waitingText.isEmpty,
+            waitingTextShortcut: waitingShortcut, problems: problems.compactMap { $0 }
         )
     }
 
@@ -499,7 +600,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// screen from being switched off and locked during a long hands-free recording.
     private func updateActivity() {
         let isRecording = machine.isRecording
-        let isWorking = isRecording || machine.state == .transcribing
+        // Also while a finished recording waits for the model.
+        let isWorking = machine.isWorking
         guard isWorking != (activity != nil) || isRecording != (activity?.isRecording ?? false) else { return }
         let old = activity?.token
         activity = nil

@@ -315,3 +315,10 @@ func noiseBeforeSpeechDoesNotPileUpAndSpeechIsAskedAboutAtOnce(level: Float) {
     let made = requests(for: recording) { detected(in: recording[$0.samples], voice: 0.05) }
     #expect(made.last.map { (2.0...3.0).contains(seconds($0.samples.lowerBound)) } == true)
 }
+
+/// A breath is too short for a pause, but a guess tells for how long it has been quiet.
+@Test func guessTellsForHowLongItHasBeenQuiet() {
+    let all = requests(for: speech(3) + pause(0.15) + speech(0.05))
+    #expect(all.contains { $0.isGuess && $0.quiet >= 1_600 && $0.quiet <= 2_400 && $0.purpose == .guess(inPause: false) })
+    #expect(requests(for: speech(3)).allSatisfy { $0.quiet == 0 })
+}

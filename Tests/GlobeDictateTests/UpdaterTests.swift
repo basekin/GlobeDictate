@@ -6,7 +6,7 @@ import Testing
 
 /// Never goes online.
 @MainActor
-private final class FakeUpdater: AppUpdater {
+final class FakeUpdater: AppUpdater {
     var availableVersion: String? { didSet { onChange() } }
     var checksAutomatically = true { didSet { onChange() } }
     var notice: String? { didSet { onChange() } }
@@ -37,7 +37,6 @@ private final class FakeUpdater: AppUpdater {
 
     @Test func buildWithoutFeedSaysNothingAboutUpdates() {
         #expect(!titles.contains(Text.menuCheckForUpdates()))
-        #expect(!titles.contains(Text.menuCheckAutomatically()))
     }
 
     @Test func newVersionIsTheFirstItemAndOpensTheUpdate() throws {
@@ -64,18 +63,10 @@ private final class FakeUpdater: AppUpdater {
         #expect(titles.first == Text.menuUpdateAvailable("0.0.6"))
     }
 
-    @Test func checksCanBeStartedAndSwitchedOff() throws {
+    @Test func checksCanBeStarted() throws {
         controller.updater = updater
         try click(Text.menuCheckForUpdates())
         #expect(updater.checks == 1)
-        func automatic() -> NSMenuItem? {
-            controller.menuNeedsUpdate(controller.menu)
-            return controller.menu.items.first { $0.title == Text.menuCheckAutomatically() }
-        }
-        #expect(automatic()?.state == .on)
-        try click(Text.menuCheckAutomatically())
-        #expect(!updater.checksAutomatically)
-        #expect(automatic()?.state == .off)
     }
 }
 

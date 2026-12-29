@@ -8,11 +8,11 @@
 "menu.restart" = "Restart";
 "menu.downloadModel" = "Download model…";
 "menu.repairModel" = "Repair model files…";
-"menu.model" = "Model";
-"menu.modelNotDownloaded" = "%@ (not downloaded)";
-"menu.liveTyping" = "Type while speaking";
-"menu.launchAtLogin" = "Launch at login";
-"menu.checkPermissions" = "Check permissions";
+"settings.model" = "Model";
+"settings.model.notDownloaded" = "%@ (not downloaded)";
+"settings.liveTyping" = "Type while speaking";
+"settings.launchAtLogin" = "Launch at login";
+"settings.permissions.check" = "Check permissions";
 "menu.quit" = "Quit";
 "menu.support" = "☕ Buy me a coffee ($5)…";
 "menu.support.why" = "Globe Dictate is free, without ads or tracking. A coffee helps pay for the next version.";
@@ -21,7 +21,7 @@
 "permissions.microphone" = "Microphone";
 "permissions.microphone.why" = "To record your speech while you dictate. Audio never leaves this Mac.";
 "permissions.accessibility" = "Accessibility";
-"permissions.accessibility.why" = "To notice a shortcut with fn and to type text where the cursor is. Without it, such a shortcut does nothing, and text is left on the clipboard.";
+"permissions.accessibility.why" = "To notice a shortcut with fn and to type text where the cursor is. Without it, such a shortcut does nothing, and text cannot be typed.";
 "permissions.granted" = "Allowed";
 "permissions.grant" = "Allow…";
 "model.cancel" = "Cancel";
@@ -72,7 +72,7 @@
 "runtime.incomplete" = "The app is incomplete; download and install GlobeDictate again";
 "runtime.noPython" = "No Python environment; run scripts/install_sidecar.sh";
 "state.handsFree" = "Listening… (press %@ to finish)";
-"menu.shortcut" = "Shortcut…";
+"settings.shortcut" = "Shortcut";
 "hotkey.noAccess" = "%@ does not work without the Accessibility permission";
 "key.space" = "Space";
 "shortcut.title" = "Globe Dictate Shortcut";
@@ -88,8 +88,64 @@
 "shortcut.isCommand" = "%@ would block a command in other apps. Add fn, ⌃ or ⌥.";
 "menu.updateAvailable" = "Update available: %@…";
 "menu.checkForUpdates" = "Check for updates…";
-"menu.checkAutomatically" = "Check for updates automatically";
+"settings.checkAutomatically" = "Check for updates automatically";
 "update.checking" = "Checking for updates…";
 "update.waiting" = "The update waits for the dictation or download to end";
 "update.failed.title" = "This copy of the app cannot update itself";
 "update.failed.body" = "Download the newest version from github.com/basekin/GlobeDictate/releases and put it in the place of this one.";
+
+/* The settings window and the waiting text */
+"menu.settings" = "Settings…";
+"menu.typeWaitingText" = "Type the waiting text (%@)";
+"menu.typeWaitingText.plain" = "Type the waiting text";
+"menu.discardWaitingText" = "Discard the waiting text";
+"settings.title" = "Globe Dictate Settings";
+"settings.general" = "General";
+"settings.look" = "Appearance";
+"settings.look.system" = "System";
+"settings.look.light" = "Light";
+"settings.look.dark" = "Dark";
+"settings.explanation" = "Explanation";
+"settings.dictation" = "Dictation";
+"settings.permissions" = "Permissions";
+"settings.permissions.missing" = "Missing: %@";
+"settings.liveTyping.why" = "Without it, the text is pasted all at once when the dictation ends.";
+"settings.unfinished" = "Unfinished text";
+"settings.unfinished.why" = "A text that cannot be completed where you dictated it either waits until you press %@ and leaves the clipboard alone, or replaces what you copied.";
+"settings.unfinished.why.menu" = "A text that cannot be completed where you dictated it either waits until you type it from the menu and leaves the clipboard alone, or replaces what you copied.";
+"settings.unfinished.waits" = "Keep it in the app";
+"settings.unfinished.clipboard" = "Put it on the clipboard";
+"settings.corrections" = "Corrections";
+"settings.corrections.why" = "Misheard words are corrected whenever you pause, or all at once at the end.";
+"settings.corrections.speaking" = "While speaking, in the pauses";
+"settings.corrections.end" = "When the dictation ends";
+"settings.rest" = "Free the memory";
+"settings.rest.why" = "When you have not dictated for this long, about 1.7 GB is freed; the first dictation afterwards starts typing a little later.";
+"settings.rest.minutes15" = "After 15 minutes";
+"settings.rest.minutes30" = "After 30 minutes";
+"settings.rest.hour" = "After 1 hour";
+"settings.rest.hours3" = "After 3 hours";
+"settings.rest.never" = "Never";
+
+/* A text that waits inside the app */
+"waiting.hint" = "Text is waiting";
+"waiting.hint.menu" = "Text is waiting · see the menu";
+"waiting.type" = "Text is waiting.";
+"waiting.interrupted" = "Typing was interrupted; the whole text is waiting.";
+"waiting.rest" = "Typing was interrupted; the rest of the text is waiting.";
+"waiting.pasteFailed" = "The text could not be pasted and is waiting.";
+"waiting.noAccess" = "No Accessibility permission; the text is waiting for it.";
+"waiting.password" = "Nothing is typed into password fields; the text is still waiting.";
+"waiting.shortcut" = "Type it with %@.";
+"waiting.menu" = "Type it from the menu.";
+"waiting.quit.title" = "A text is still waiting";
+"waiting.quit.body" = "It has not been typed anywhere yet. If you copy it, it replaces what is on the clipboard now.";
+"waiting.quit.copy" = "Copy Text and Quit";
+"waiting.quit.stay" = "Don’t Quit";
+"waiting.quit.forget" = "Quit Without It";
+
+/* Trial mode: the one question */
+"trial.title" = "Keep your dictations on this Mac?";
+"trial.body" = "In trial mode, the sound and text of every dictation are kept, for 7 days and up to 500 MB. They never leave this Mac. To switch it off, say “Close sesame” the same way.";
+"trial.agree" = "Keep";
+"trial.cancel" = "Cancel";

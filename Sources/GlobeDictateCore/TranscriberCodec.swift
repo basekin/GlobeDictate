@@ -27,6 +27,8 @@ public struct TranscribeResponse: Codable, Equatable, Sendable {
     public var clear: Bool?
     /// Up to where the final text is prepared.
     public var end: Int?
+    /// The final text of everything before `end`; nil if it is not certain yet.
+    public var settled: String?
     public var ms: Int?
     public var ready: Bool?
     public var error: String?
@@ -41,6 +43,8 @@ extension TranscribeResponse {
         lang = try c.decodeIfPresent(String.self, forKey: .lang)
         clear = try c.decodeIfPresent(Bool.self, forKey: .clear)
         end = try c.decodeIfPresent(Int.self, forKey: .end)
+        // Without it only the correction while speaking is missing, so it must not void the rest.
+        settled = try? c.decode(String.self, forKey: .settled)
         ms = (try? c.decode(Double.self, forKey: .ms)).flatMap { Int(exactly: $0.rounded()) }
         ready = try c.decodeIfPresent(Bool.self, forKey: .ready)
         error = try c.decodeIfPresent(String.self, forKey: .error)
