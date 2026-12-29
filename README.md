@@ -24,7 +24,6 @@ Private, on-device dictation for the Mac, with a globe that moves with your voic
 | Release | [![Latest release](https://img.shields.io/github/v/release/basekin/GlobeDictate)](https://github.com/basekin/GlobeDictate/releases/latest) [![Downloads](https://img.shields.io/github/downloads/basekin/GlobeDictate/total)](https://github.com/basekin/GlobeDictate/releases) |
 | Platform | ![macOS 14 or later](https://img.shields.io/badge/macOS-14%2B-black?logo=apple) ![Apple silicon](https://img.shields.io/badge/Apple%20silicon-M1%2B-black) |
 | Built with | ![Swift 6.1](https://img.shields.io/badge/Swift-6.1-F05138?logo=swift&logoColor=white) ![Python 3.13](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white) |
-| Build | [![Tests](https://github.com/basekin/GlobeDictate/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/basekin/GlobeDictate/actions/workflows/tests.yml) |
 
 ## Features
 
